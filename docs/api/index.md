@@ -1,4 +1,4 @@
-# API index — compliance-coherence-lattice
+# API index — coherence-lattice
 
 Generated-by-hand starting point; refine with the repository's real public API.
 

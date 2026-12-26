@@ -1,4 +1,4 @@
-# Verification — compliance-coherence-lattice
+# Verification — coherence-lattice
 
 Run these checks from a clean checkout:
 

@@ -1,4 +1,4 @@
-"""Repository-standard sanity tests for compliance-coherence-lattice."""
+"""Repository-standard sanity tests for coherence-lattice."""
 
 from pathlib import Path
 
