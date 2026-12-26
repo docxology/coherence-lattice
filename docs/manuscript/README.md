@@ -1,6 +1,6 @@
-# Manuscript — compliance-coherence-lattice
+# Manuscript — coherence-lattice
 
-Sources for the `compliance-coherence-lattice` manuscript:
+Sources for the `coherence-lattice` manuscript:
 
 - `config.yaml` — metadata and ordered `files`
 - `references.bib` — bibliography

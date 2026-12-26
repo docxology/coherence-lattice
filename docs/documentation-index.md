@@ -1,4 +1,4 @@
-# Documentation index — compliance-coherence-lattice
+# Documentation index — coherence-lattice
 
 | Document | Purpose |
 | --- | --- |
