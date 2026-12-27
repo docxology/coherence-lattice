@@ -373,12 +373,249 @@ function copyVendoredFonts() {
   return copied;
 }
 
+const MIRRORED_ROOT_DOCS = [
+  { src: 'INTELLIGENCE_CONJECTURE.md', dest: 'INTELLIGENCE_CONJECTURE.md' },
+  { src: 'AGENTS.md', dest: 'AGENTS.md' },
+  { src: 'RUNGS_ARCHITECTURE.md', dest: 'RUNGS_ARCHITECTURE.md' },
+  { src: 'RESEARCH_BOARD.md', dest: 'RESEARCH_BOARD.md' },
+  { src: 'RESEARCH_METHODOLOGY.md', dest: 'RESEARCH_METHODOLOGY.md' },
+  { src: 'PAPER_PUBLISHING_PROTOCOL.md', dest: 'PAPER_PUBLISHING_PROTOCOL.md' },
+  { src: 'STEWARDSHIP.md', dest: 'STEWARDSHIP.md' },
+  { src: 'LICENSE', dest: 'LICENSE' },
+  { src: 'LICENSE-CC-BY-4.0', dest: 'LICENSE-CC-BY-4.0' },
+  { src: 'LICENSING.md', dest: 'LICENSING.md' },
+  { src: 'CITATION.cff', dest: 'CITATION.cff' },
+  { src: 'PROGRAM_MAP.md', dest: 'PROGRAM_MAP.md' },
+  { src: 'CONVERGENCE_LEDGER.md', dest: 'CONVERGENCE_LEDGER.md' },
+  { src: 'docs/CoherenceAscent.lean', dest: 'docs/CoherenceAscent.lean' },
+];
+const MIRRORED_DOC_DESTINATIONS = new Map([
+  ...MIRRORED_ROOT_DOCS.map(({ src, dest }) => [src, dest]),
+  ['docs/MANIFESTO.md', 'docs/MANIFESTO.md'],
+  ['docs/VISION.md', 'docs/VISION.md'],
+]);
+// Source paths that moved in the repository. Keep the public mirror navigable.
+const MIRROR_LINK_OVERRIDES = new Map([
+  ['foundation/AGENT.md', 'foundation/docs/governance/AGENT.md'],
+  ['foundation/ROADMAP_BEGINNING_TO_MIND.md', 'foundation/docs/roadmap/ROADMAP_BEGINNING_TO_MIND.md'],
+]);
+// Paths whose historical source file is absent from the pinned tree; render as plain text, not a dead link.
+const MIRROR_UNLINKED_TARGETS = new Set([
+  'platonic-manifolds/experiments/molecular_2d_scaling/R3D_HANDOFF.md',
+]);
+
+function inlineCodeRanges(line) {
+  const ranges = [];
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] !== '`') { i++; continue; }
+    let run = 1;
+    while (line[i + run] === '`') run++;
+    const start = i;
+    const marker = '`'.repeat(run);
+    const close = line.indexOf(marker, i + run);
+    if (close === -1) break;
+    ranges.push([start, close + run]);
+    i = close + run;
+  }
+  return ranges;
+}
+
+function collisionFreeLinkRewrite(line, rewriteLink) {
+  const ranges = inlineCodeRanges(line);
+  if (!line.includes('](')) return line;
+  return line.replace(/(!?\[[^\]]*\]\()([^)\s]+)((?:\s+"[^"]*")?\))/g, (whole, prefix, target, tail, offset) => {
+    if (ranges.some(([a, b]) => offset >= a && offset < b)) return whole;
+    return rewriteLink(whole, prefix, target, tail);
+  });
+}
+
+function portalTargetForRepoPath(repoTarget) {
+  if (repoTarget.startsWith('site/src/data/')) {
+    const rel = repoTarget.slice('site/src/data/'.length);
+    if (fs.existsSync(path.join(SRC_DIR, 'data', rel))) return '/data/' + rel;
+  }
+  if (repoTarget.startsWith('site/public/')) {
+    const rel = repoTarget.slice('site/public/'.length);
+    if (fs.existsSync(path.join(PUBLIC_DIR, rel))) return '/' + rel;
+  }
+  return null;
+}
+
+function publicSourceUrlFor(repoTarget) {
+  const clean = repoTarget.replace(/\/+$/, '');
+  let base = 'https://github.com/project-89/coherence-lattice';
+  let rest = clean;
+  if (clean === 'foundation' || clean.startsWith('foundation/')) {
+    base = 'https://github.com/project-89/Foundation';
+    rest = clean.slice('foundation'.length).replace(/^\/+/, '');
+  } else if (clean === 'platonic-manifolds' || clean.startsWith('platonic-manifolds/')) {
+    base = 'https://github.com/project-89/platonic-manifolds';
+    rest = clean.slice('platonic-manifolds'.length).replace(/^\/+/, '');
+  }
+  const abs = path.join(REPO_ROOT, clean);
+  let isDir = repoTarget.endsWith('/');
+  if (fs.existsSync(abs)) {
+    try { isDir = fs.statSync(abs).isDirectory(); } catch { /* keep suffix */ }
+  }
+  if (!rest) return `${base}/tree/main`;
+  const encoded = rest.split('/').map((part) => encodeURIComponent(part)).join('/');
+  return `${base}/${isDir ? 'tree' : 'blob'}/main/${encoded}`;
+}
+
+function rewriteMirroredMarkdown(text, sourceRel, destRel) {
+  const sourceDir = path.posix.dirname(sourceRel) === '.' ? '' : path.posix.dirname(sourceRel);
+  const destDir = path.posix.dirname(destRel) === '.' ? '' : path.posix.dirname(destRel);
+  const rewriteTarget = (rawTarget) => {
+    if (!rawTarget || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(rawTarget)) return rawTarget;
+    const split = /^([^#?]*)([?#].*)?$/.exec(rawTarget);
+    let pathPart = split?.[1] || '';
+    const suffix = split?.[2] || '';
+    if (!pathPart) return rawTarget;
+    let decoded = pathPart;
+    try { decoded = decodeURI(pathPart); } catch { /* keep literal */ }
+    let repoTarget = path.posix.normalize(sourceDir ? path.posix.join(sourceDir, decoded) : decoded);
+    if (MIRROR_LINK_OVERRIDES.has(repoTarget)) repoTarget = MIRROR_LINK_OVERRIDES.get(repoTarget);
+    if (MIRROR_UNLINKED_TARGETS.has(repoTarget)) return { unlinked: true };
+    const mirroredDest = MIRRORED_DOC_DESTINATIONS.get(repoTarget);
+    if (mirroredDest) {
+      const rel = destDir ? path.posix.relative(destDir, mirroredDest) : mirroredDest;
+      return rel + suffix;
+    }
+    const portal = portalTargetForRepoPath(repoTarget);
+    if (portal) return portal + suffix;
+    if (fs.existsSync(path.join(REPO_ROOT, repoTarget))) {
+      return publicSourceUrlFor(repoTarget) + suffix;
+    }
+    throw new Error(`Unresolved mirrored Markdown link in ${sourceRel}: ${rawTarget} (resolved ${repoTarget})`);
+  };
+  let fence = null;
+  return String(text).split('\n').map((line) => {
+    const fm = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fm) {
+      if (!fence) fence = fm[1][0];
+      else if (fm[1][0] === fence) fence = null;
+      return line;
+    }
+    if (fence) return line;
+    return collisionFreeLinkRewrite(line, (whole, prefix, target, tail) => {
+      const rewritten = rewriteTarget(target);
+      if (rewritten && typeof rewritten === 'object' && rewritten.unlinked) {
+        const label = prefix.replace(/^!?\[/, '').replace(/\]\($/, '');
+        return label.includes('`') ? label : '`' + label + '`';
+      }
+      return prefix + rewritten + tail;
+    });
+  }).join('\n');
+}
+
 function copyRootGuides() {
   ensureDir(path.join(DIST_DIR, 'docs'));
-  fs.copyFileSync(path.join(REPO_ROOT, 'docs/CoherenceAscent.lean'), path.join(DIST_DIR, 'docs/CoherenceAscent.lean'));
-  for (const guide of ['INTELLIGENCE_CONJECTURE', 'AGENTS', 'RUNGS_ARCHITECTURE', 'RESEARCH_BOARD', 'RESEARCH_METHODOLOGY', 'PAPER_PUBLISHING_PROTOCOL', 'STEWARDSHIP']) {
-    fs.copyFileSync(path.join(REPO_ROOT, guide + '.md'), path.join(DIST_DIR, guide + '.md'));
+  for (const { src, dest } of MIRRORED_ROOT_DOCS) {
+    const srcPath = path.join(REPO_ROOT, src);
+    if (!fs.existsSync(srcPath)) throw new Error(`Missing mirrored root document: ${src}`);
+    const destPath = path.join(DIST_DIR, dest);
+    ensureDir(path.dirname(destPath));
+    if (src.endsWith('.md')) {
+      fs.writeFileSync(destPath, rewriteMirroredMarkdown(fs.readFileSync(srcPath, 'utf8'), src, dest), 'utf8');
+    } else {
+      fs.copyFileSync(srcPath, destPath);
+    }
   }
+}
+
+function checkMirroredDocLinks() {
+  const docFiles = [
+    ...MIRRORED_ROOT_DOCS.filter(({ dest }) => dest.endsWith('.md')).map(({ dest }) => path.join(DIST_DIR, dest)),
+    path.join(DIST_DIR, 'docs', 'MANIFESTO.md'),
+    path.join(DIST_DIR, 'docs', 'VISION.md'),
+  ].filter((file) => fs.existsSync(file));
+  const failures = [];
+  for (const file of docFiles) {
+    const relDoc = path.relative(DIST_DIR, file).split(path.sep).join('/');
+    let fence = null;
+    for (const [lineNo, line] of fs.readFileSync(file, 'utf8').split('\n').entries()) {
+      const fm = /^\s*(`{3,}|~{3,})/.exec(line);
+      if (fm) {
+        if (!fence) fence = fm[1][0];
+        else if (fm[1][0] === fence) fence = null;
+        continue;
+      }
+      if (fence) continue;
+      collisionFreeLinkRewrite(line, (whole, prefix, target) => {
+        const isExternal = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#|\/)/i.test(target);
+        if (!isExternal) {
+          const clean = target.split('#')[0].split('?')[0];
+          if (clean) {
+            const resolved = path.resolve(path.dirname(file), decodeURI(clean));
+            const inside = resolved === DIST_DIR || resolved.startsWith(DIST_DIR + path.sep);
+            if (!inside || !fs.existsSync(resolved)) failures.push(`${relDoc}:${lineNo + 1}: ${target}`);
+          }
+        }
+        return whole;
+      });
+    }
+  }
+  if (failures.length) {
+    throw new Error(`Mirrored Markdown relative-link check failed:\n  ${failures.join('\n  ')}`);
+  }
+}
+
+function validatePublicMetadata() {
+  const glossaryPath = path.join(SRC_DIR, 'data', 'glossary.json');
+  if (fs.existsSync(glossaryPath)) {
+    const raw = JSON.parse(fs.readFileSync(glossaryPath, 'utf8'));
+    const entries = Array.isArray(raw) ? raw : raw.terms || raw.entries || [];
+    const stale = entries.filter((e) => e?.status_class === 'measured' || /\bMEASURED\b|\bAI-AUDITED\b/i.test(String(e?.status_label || '')));
+    if (stale.length) {
+      throw new Error(`Public glossary metadata guard: stale MEASURED/audited badge(s) on ${stale.map((e) => e.key || e.term || '?').join(', ')}`);
+    }
+  }
+  const ecoPath = path.join(SRC_DIR, 'data', 'ecosystem_sync.json');
+  if (fs.existsSync(ecoPath)) {
+    const eco = JSON.parse(fs.readFileSync(ecoPath, 'utf8'));
+    for (const id of ['pm-2', 'pm-24', 'pm-25', 'pm-29', 'pm-30']) {
+      const row = (eco.program_map || []).find((r) => r.id === id);
+      if (row && Array.isArray(row.tier_tags) && row.tier_tags.includes('MEASURED')) {
+        throw new Error(`Public ecosystem metadata guard: ${id} still carries a MEASURED tier tag`);
+      }
+    }
+    const lohe = (eco.repos || []).find((r) => r.id === 'lohecore');
+    if (lohe && lohe.status === 'on-hold') {
+      throw new Error('Public ecosystem metadata guard: lohecore status must be pending-receipts/unresolved, not on-hold');
+    }
+  }
+}
+
+const MEASURED_AUDIT_RULE = 'a complete public audit record with a non-conditional, cleared, non-blocking verdict whose recorded `reviewed_manuscript_sha256` matches the current manuscript bytes (and no unresolved `NO-GO`/`HELD`/`REVISE` or uncleared conditional blocker bound to those bytes); an archive audit with `hash_status: "not-recorded"`, a historical/superseded record, an author-compiled summary, a negated "not peer review" record, or a conditional/caveated PASS cannot establish `MEASURED (Audited)`. Automated model-assisted or internal audits are named with model, role, prompt/context and independence limits and are never independent human peer review or journal acceptance.';
+const PAPER_07D_STATUS = 'Paper 07D supersedes Witness-B: initial zero-Witness-B flat-N5=9 S3b range 125.37–143.38 (10.83% UV-inclusive systematics at ξ=17.66, 10.54% local; at ξ=13.39 up to 12.33% TI / 12.38% 1L); EXP-LP-087–091 closes at zero tuned scales with two-component fixed point 1.112e12 GeV, S3c/S3d spread 0.164%/0.151%, top-down α_EM^-1(0)=137.036, and τ_p^live=1.29e35 yr (Hyper-K reach); Pure4D hits a QCD Landau pole at ξ=13.39 and drifts through ξ=17.66; 5.80 is benchmark ρ4, not derived Voronoi.';
+const POSTHOG_ALLOWED_HOSTS = new Set([
+  'https://us.posthog.com',
+  'https://us.i.posthog.com',
+  'https://us-assets.i.posthog.com',
+  'https://eu.posthog.com',
+  'https://eu.i.posthog.com',
+  'https://eu-assets.i.posthog.com',
+]);
+
+function repoIsPublic(r) {
+  return r?.github_public === true || r?.visibility === 'public';
+}
+
+function programMapTier(row, maxLen = 56) {
+  const cleaned = String(row?.evidence_tier ?? '').replace(/`/g, '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+  if (cleaned) return truncateText(cleaned, maxLen);
+  return Array.isArray(row?.tier_tags) && row.tier_tags.length
+    ? row.tier_tags.join(' · ')
+    : '';
+}
+
+function canonicalizeLegacyLinks(html, routeAliases) {
+  let out = html;
+  for (const [alias, canonical] of Object.entries(routeAliases || {})) {
+    out = out.replaceAll(alias, canonical);
+  }
+  return out;
 }
 
 const evidenceTiers = [
@@ -1113,6 +1350,7 @@ function sanitizeDiscoveredProse(str) {
 
 function synthesizeDiscoveredManifest(d, index) {
   const { slug, repo, subpath, github_url: url, revision } = d;
+  const githubPublic = d.github_public === true && Boolean(url);
   const title = sanitizeDiscoveredProse(d.title);
   const hook = sanitizeDiscoveredProse(d.plain_hook || d.abstract);
   const tiers = d.evidence_tiers?.length ? d.evidence_tiers : ['PRELIMINARY / EXPLORATORY'];
@@ -1131,16 +1369,16 @@ function synthesizeDiscoveredManifest(d, index) {
     track: themeToPaperTrack(d.theme),
     status_label: tiers.join(' · '), status_class: TIERS.get(tiers.at(-1)), evidence_tiers: tiers,
     auto_discovered: true, visual_kind: d.theme, plain_hook: hook,
-    pdf_url: d.pdf_rel ? `https://github.com/${repo}/blob/${revision}/${d.pdf_rel}` : '',
+    pdf_url: githubPublic && d.pdf_rel ? `https://github.com/${repo}/blob/${revision}/${d.pdf_rel}` : '',
     visual_caption: 'Illustration of coupled phases. See the manuscript for measured results.',
     plain_concepts: [
       { heading: 'Research question', body: hook },
       { heading: 'Scope of the evidence', body: scope },
-      { heading: 'Inspect the source', body: `${repo} · ${subpath} · ${revision.slice(0, 9)}` },
+      { heading: 'Inspect the source', body: `${repo} · ${subpath} · ${revision.slice(0, 9)}${githubPublic ? '' : ' · private source'}` },
     ],
     tldr: hook, key_findings: [scope], lean_decls: [],
-    reproduce_cmd: d.has_reproducer ? `python3 ${subpath}/reproduce.py` : `# See manuscript methods at ${url}`,
-    bibtex: `@misc{${slug},\n  title={${title}},\n  author={Sharpe, Michael},\n  year={2026},\n  url={${url}}\n}`,
+    reproduce_cmd: d.has_reproducer ? `python3 ${subpath}/reproduce.py` : (githubPublic ? `# See manuscript methods at ${url}` : '# See manuscript methods (source repository private)'),
+    bibtex: `@misc{${slug},\n  title={${title}},\n  author={Sharpe, Michael},\n  year={2026},\n${githubPublic ? `  url={${url}}\n` : ''}}`,
   };
 }
 
@@ -2015,9 +2253,7 @@ function emitSearchIndex(parsedPages, papers, eco, lean, navTree, canonicalLeanE
       stripTexForSnippet(stripHtmlTags(row.title || row.principle || '').replace(/\*\*/g, '')),
       115
     );
-    const tier = Array.isArray(row.tier_tags) && row.tier_tags.length
-      ? row.tier_tags.join(' · ')
-      : truncateText(String(row.evidence_tier || '').replace(/`/g, ''), 40);
+    const tier = programMapTier(row, 64);
     const repo = Array.isArray(row.repos) && row.repos.length
       ? row.repos.join(', ')
       : String(row.source_repo || '').replace(/`/g, '');
@@ -2098,7 +2334,9 @@ function emitSearchIndex(parsedPages, papers, eco, lean, navTree, canonicalLeanE
 function sanitizeEpistemicFeedLine(str) {
   return String(str ?? '')
     .replace(/\b(?:zero|0|no)\s+free\s+parameters?\b/gi, 'zero-knob')
-    .replace(/\bparameter-?free\b/gi, 'zero-knob');
+    .replace(/\bparameter-?free\b/gi, 'zero-knob')
+    .replace(/\(docs\/governance\/STEWARDSHIP\.md\)/g, '(/STEWARDSHIP.md)')
+    .replace(/docs\/governance\/STEWARDSHIP\.md/g, '/STEWARDSHIP.md');
 }
 
 function emitAgentFeeds(buildTokens, papers, routesManifest, canonicalLeanExplorerPath, labRouteSet, syllabus) {
@@ -2134,7 +2372,10 @@ function emitAgentFeeds(buildTokens, papers, routesManifest, canonicalLeanExplor
   const conditionalImportsCaveat = conditionalMeta.proven_conditional_union != null
     ? `${conditionalMeta.proven_with_imports_metadata ?? 'unknown'} registered nodes carry nonempty imports metadata; ${conditionalMeta.proven_conditional_union} carry IMPORTED/modelling/HYPOTHESIS conditional tags (${conditionalMeta.proven_any_tag_union ?? 'unknown'} across all metadata tag categories). These metadata tags do not add Lean axioms or change the kernel basis.`
     : 'Registry imports metadata includes conditional/modelling tags; these tags do not add Lean axioms or change the kernel basis.';
-  const declarationCaveat = `${leanProven} proven declarations is a registered-node count including supporting definitions, not the total public Lean theorem/lemma declaration count.`;
+  const assumedClause = assumedCount === 1 && assumedDecls.length === 1
+    ? `1 assumed ${assumedDecls[0]} def`
+    : `${assumedCount} assumed declaration${assumedCount === 1 ? '' : 's'}${assumedDecls.length ? ` (${assumedDecls.join(', ')})` : ''}`;
+  const declarationCaveat = `${leanProven} proven theorem nodes and ${assumedClause} — registered-node counts, not the total public Lean theorem/lemma declaration count.`;
   const repos = eco.repos || [];
   const programMap = eco.program_map || [];
   const openProblems = eco.open_problems || [];
@@ -2147,6 +2388,19 @@ function emitAgentFeeds(buildTokens, papers, routesManifest, canonicalLeanExplor
   const bciTheorems = foundation.bci;
   const withReproducer = papers.filter(p => p.has_reproducer).length;
   const withReceipts = papers.filter(p => p.has_receipts).length;
+  const criticalPaperCaveats = [];
+  for (const p of papers) {
+    if (p.slug === '11-past-future-hankel-living-hippocampus') {
+      criticalPaperCaveats.push(`- \`/papers/${p.slug}/\` — PREPRINT: R1 and R2 NO-GO verdicts remain open; no R3 or post-fix closure audit covers the published bytes; historical R1/R2 reviewed-manuscript hashes do not bind the current published bytes; the audit log is an author-compiled summary and automated Codex GPT-6.3 Astra review, not independent human peer review.`);
+    } else if (p.slug === 'geometry-of-consciousness') {
+      criticalPaperCaveats.push(`- \`/papers/${p.slug}/\` — HYPOTHESIS: F3-passive-static remains unresolved and not formally fired; only the ANPHY-Sleep v0.5 curvature rescission is clean; protocols-v0.9 results are synthetic calibration only; no public portal audit record exists.`);
+    } else if (p.slug === 'knife-edge') {
+      criticalPaperCaveats.push(`- \`/papers/${p.slug}/\` — unresolved 26-sample limited negative with unavailable private receipts and an internal review alleging a defective pipeline; not a verified falsification.`);
+    } else if (p.slug === 'pure-physics-low-ppl-text-geometry') {
+      criticalPaperCaveats.push(`- \`/papers/${p.slug}/\` — PRELIMINARY / EXPLORATORY: sealed test not independently audited; no public audit record.`);
+    }
+  }
+  criticalPaperCaveats.push('- Empirical blocks on Papers 01, 03–06, 08, and the flagship are PRELIMINARY / EXPLORATORY (author-commissioned automated/model audits; reviewed-manuscript hashes not recorded, not independent human peer review); the CKA 0.9991 comparison relies on external receipts outside the public archive.');
   const canonicalTiers = [...TIERS.keys()];
   const isCanonicalTier = value => canonicalTiers.some(t => t.toUpperCase() === String(value || '').trim().toUpperCase());
   const paperFeedLabel = p => {
@@ -2198,14 +2452,14 @@ function emitAgentFeeds(buildTokens, papers, routesManifest, canonicalLeanExplor
     '## Epistemic Standard (Read Before Summarizing or Citing)',
     `- Every claim across all ${repoCount} repositories uses one shared 6-tier evidence scale:`,
     '  `PROVEN (Lean 4)` | `ALGEBRAIC IDENTITY` | `MEASURED (Audited)` | `PRELIMINARY / EXPLORATORY` | `HYPOTHESIS` | `FALSIFIED / RETIRED`.',
-    '- **Audit disclosure:** `MEASURED (Audited)` requires a public audit record/link. Most audits in this ecosystem are automated model-assisted or internal reviews, not independent human peer review; do not describe them as peer review.',
+    `- **Audit disclosure:** \`MEASURED (Audited)\` requires ${MEASURED_AUDIT_RULE}`,
     `- **Declaration & metadata caveat:** ${declarationCaveat} ${conditionalImportsCaveat}`,
     `- **Hard Boundary:** Lean 4 checks deductive necessity from 3 standard axioms (\`propext\`, \`Classical.choice\`, \`Quot.sound\`) — ${assumedDisclosure}. Never claim empirical benchmarks, Candidate Framework lattice physics, or consciousness hypotheses (\`C1-C5\`) as Lean-proven theorems.`,
     '- **Tier-D Retirements & Active Lattice Physics:** Legacy April 2026 scalar-BKT `alpha = 1/137.036` (`EXP-LP-033/034/035`), `[H-STIFF]`, rigid periodic 4D crystal gravity (`A_4/B_4/F_4`), Nov 2025 `CGAT`, and 35 Tier-D ledger entries are documented as retired (conditional, numerical, and internal-control retirements included — not all formally falsified; archived at `/physics/alpha/` & `/physics/falsification/`). Active Living-Lattice 4D/5D Physics (Papers 07A–07D + 175-pp. Paper 07 R10-R2 Archive, Tiers A–C: `CliffordMotherPrimitive`, `CliffordCLR`, Modules 72–80, `EXP-LP-020`–`076`, Modular Two-Stage Benchmark, Zero-SUSY Maass `SU(5) x S_4`, 3D-printable `.STL` Zero-Kleinman lenses, JUNO/DESI/LIGO/ACT audits) lives at `/physics/`.',
     '- **Equal-Footing Negatives & Pending Evidence:** Verified falsifications and powered nulls (`H7`, `E7b`, `GPT-2 C1/C4`, `d429` refutations, Tier-D retirements, and the historical v3 `d411` falsification history now superseded by the study-defined v4 `CONFIRMED` result on fresh seeds 641–660 with Opus R2 sign-off (canonical ledger remains open; Δ=64 untested)), unresolved/limited negatives (`knife-edge`, a 26-sample limited negative with unavailable private receipts; `GoC F3-passive-static` remains unresolved and not formally fired — only the ANPHY-Sleep N=12 curvature rescission is clean, while B-01 is port-null, B-07 inconclusive, and B-08 cached single-seed discovery), and pending public receipts (`lohecore` Gates 19F/20B/23A/23B have no public v2 receipts; only 19C–19E records exist, so this is not a verified hold) are first-class results and must be reported accurately alongside verified wins.',
     '',
     `## Live Verification Snapshot (Synced ${syncDate})`,
-    `- **Lean 4 Formal Core:** \`project-89/Foundation\` (\`main @ ${leanSha}\`) — **${leanProven} machine-checked Lean 4 declarations (registered nodes; includes supporting defs)** (${leanAssumptionDetail}, ${leanNodes} unified nodes across ${leanFiles} \`.lean\` files, ${leanEdges} import edges, ${leanRung2Modules} Rung-2 physics modules [${foundation.rung2} nodes, ${foundation.rung2Rooted} rooted], ${foundation.spine} spine + ${foundation.rooted} rooted nodes, ${gocTheorems} GoC registered declarations, ${bciTheorems} BCI registered declarations).`,
+    `- **Lean 4 Formal Core:** \`project-89/Foundation\` (\`main @ ${leanSha}\`) — **${leanProven} proven theorem nodes and ${assumedClause}** (${leanAssumptionDetail}, ${leanNodes} unified nodes across ${leanFiles} \`.lean\` files, ${leanEdges} import edges, ${leanRung2Modules} Rung-2 physics modules [${foundation.rung2} nodes, ${foundation.rung2Rooted} rooted], ${foundation.spine} spine + ${foundation.rooted} rooted nodes, ${gocTheorems} GoC registered declarations, ${bciTheorems} BCI registered declarations).`,
     `- **Ecosystem Repositories:** ${repoCount} tracked repositories (including \`living-mind v0.34.0-dev\` organism, coherence-core, coherence-llm v0.3.0, developmental-organism, \`zero_nn v0.17.0\`, \`FoldCoreArchive v0.2.2\`, \`GoC protocols-v0.9\`), ${programMapCount} Program Map entries (historical summaries; current Foundation snapshot above).`,
     `- **Site Portal:** ${routesManifest.length} static routes (offline-ready, self-hosted typography, zero external CDNs), every display equation color-coded and interactive.`,
     `- **Papers Archive:** ${papers.length} reading copies with provenance, evidence tiers and replication tasks; ${withReproducer}/${papers.length} expose a public reproducer command and ${withReceipts}/${papers.length} expose pinned receipt hashes.`,
@@ -2213,6 +2467,10 @@ function emitAgentFeeds(buildTokens, papers, routesManifest, canonicalLeanExplor
     '',
     '## Machine-Readable Endpoints (Start Here)',
     `- \`/AGENTS.md\`: Authoritative repository agent orientation handbook (mirrored directly from repo root)`,
+    `- \`/RESEARCH_BOARD.md\`: Research program board and pinned status table (mirrored directly from repo root)`,
+    `- \`/PROGRAM_MAP.md\`: Program Map ledger source (mirrored directly from repo root)`,
+    `- \`/STEWARDSHIP.md\`: Stewardship, licensing and value-accrual policy (mirrored directly from repo root)`,
+    `- \`/LICENSING.md\`: Exact path-scoped licensing terms (mirrored directly from repo root)`,
     `- \`/llms-full.txt\`: Compact context pack with thesis, equations, ${repoCount} repos, ${programMapCount} historical Program Map summaries, an archive guide and ${openProblemsCount} open problems.`,
     '- `/agents.txt`: Plain-text agent rules of engagement and endpoint index',
     '- `/.well-known/agent.json`: Structured JSON discovery manifest for automated agents',
@@ -2242,7 +2500,7 @@ function emitAgentFeeds(buildTokens, papers, routesManifest, canonicalLeanExplor
     '- `/manifold/` — Track 2: Zero-NN Analytical Manifold (`zero_nn v0.17.0`, Platonic Rotation, Nematic Lohe, `R3D`)',
     '- `/lohecore/` — Track 3: Transformer Anatomy, Fold-KV `M5–M8` (with published corrections), `FoldCoreArchive v0.2.2`, Gate 18 & `LoheCore` (M5–M8 corrections; Gates 19F/20B/23A/23B pending public receipts — not a verified hold)',
     '- `/mind/` — Track 4: Living Mind (`living-mind v0.34.0-dev`, `dK/dt != 0`), Holonomy & Geometry of Consciousness (`GoC protocols-v0.9`)',
-    `- \`/physics/\` — Track 5: 5-Page Physics & Cosmology Track (28-pp. standalone Paper 07A \`/papers/living-5d-gauge-flavor-slabs/\` + 175-pp. Paper 07 R10-R2 Archive). Current Foundation snapshot: ${leanRung2Modules} Rung-2 Lean modules (${foundation.rung2} Rung-2 nodes, ${foundation.rung2Rooted} rooted), ${foundation.spine} spine + ${foundation.rooted} rooted nodes, ${foundation.eft} \`eft_interface_bridged\` (${foundation.eftRung2} Rung-2 + ${foundation.eftRung3} Rung-3; no "active" flag encoded). Paper 07 archive page reports historical b107e4a45 counts (3,203 nodes / 572 files / 313 Rung-2 / 24 bridges [14 active] / 34 internal audits) — archive scope, not current. Paper 07D supersedes the Witness-B roadmap: the zero-Witness-B flat N5=9 range is 125.37–143.38 (10.83% systematics); Pure4D peels to a Landau pole and 5.80 is the benchmark ρ4, not a derived Voronoi value. Current paper page counts: Paper 07 175 pp, 07A 28 pp, 07B 26 pp, 07C 41 pp, 07D 44 pp. \`CliffordMotherPrimitive\` & \`CliffordCLR\` Mods 72–80, \`EXP-LP-020\`–\`076\`, 4D Gravity \`/physics/gravity/\`, Standard Model \`/physics/standard-model/\`, Cosmology \`/physics/cosmology/\`, Falsification & 35 Tier-D Ledger \`/physics/falsification/\`.`,
+    `- \`/physics/\` — Track 5: 5-Page Physics & Cosmology Track (28-pp. standalone Paper 07A \`/papers/living-5d-gauge-flavor-slabs/\` + 175-pp. Paper 07 R10-R2 Archive). Current Foundation snapshot: ${leanRung2Modules} Rung-2 Lean modules (${foundation.rung2} Rung-2 nodes, ${foundation.rung2Rooted} rooted), ${foundation.spine} spine + ${foundation.rooted} rooted nodes, ${foundation.eft} \`eft_interface_bridged\` (${foundation.eftRung2} Rung-2 + ${foundation.eftRung3} Rung-3; no "active" flag encoded). Paper 07 archive page reports historical b107e4a45 counts (3,203 nodes / 572 files / 313 Rung-2 / 24 bridges [14 active] / 34 internal audits) — archive scope, not current. ${PAPER_07D_STATUS} Current paper page counts: Paper 07 175 pp, 07A 28 pp, 07B 26 pp, 07C 41 pp, 07D 44 pp. \`CliffordMotherPrimitive\` & \`CliffordCLR\` Mods 72–80, \`EXP-LP-020\`–\`076\`, 4D Gravity \`/physics/gravity/\`, Standard Model \`/physics/standard-model/\`, Cosmology \`/physics/cosmology/\`, Falsification & 35 Tier-D Ledger \`/physics/falsification/\`.`,
     '- `/physics/alpha/` — Historical Archive (Tier D · Retired April 2026 scalar-BKT `alpha = 1/137` monograph)',
     '- `/glossary.html` — Unified Interactive Mathematical Glossary & Prerequisite Map',
     '',
@@ -2262,6 +2520,9 @@ function emitAgentFeeds(buildTokens, papers, routesManifest, canonicalLeanExplor
       const flags = paperAvailability(p);
       return `- \`/papers/${p.slug}/\` — **${p.number}${verTag} — ${p.title}** [${paperFeedLabel(p)}]${flags ? ' · ' + flags : ''} · ${p.subtitle || p.archive.question}`;
     }),
+    '',
+    '## Paper Scope Caveats',
+    ...criticalPaperCaveats,
     '',
   ].join('\n');
 
@@ -2300,12 +2561,12 @@ function emitAgentFeeds(buildTokens, papers, routesManifest, canonicalLeanExplor
     '- **InfoNCE = Nematic Lohe Identity (Lean 4 Proven):** `(1/N^2) sum_{i,j} (1 + beta <z_i,z_j> + (beta^2/2)<z_i,z_j>^2) = 1 + beta ||z_bar||^2 + (beta^2/2) ||M_2(z)||_F^2`.',
     '- **Causal Sherman-Morrison & Log-Det Gain (Lean 4 Proven):** `(A + u u^T)^{-1} = A^{-1} - (A^{-1} u u^T A^{-1}) / (1 + u^T A^{-1} u)`, `Delta log det(A + u u^T) = log(1 + u^T A^{-1} u)`.',
     '- **Clifford Mother Primitive & Living `CliffordCLR`:** Active 4D/5D lattice physics (Paper 07 R10-R2, Modules 72–80, `EXP-LP-070`–`076`) lifts `H_G(U)` to `CliffordMotherPrimitive` with dynamical alignment-coupled `CliffordCLR` (`dK_e/dt = eta [c_e R_G(K_e) - 2 K_e / r_e]`, universal `r_c = 4`, whose α is not derived from 2D BKT; `K_BKT` remains imported in Rung-2 Module 42/46 bridge nodes under `[H-STIFF]`); Modular Two-Stage living slabs & zero-SUSY Maass `SU(5) x S_4` fit 19 flavor obs (0 CP phases) in 17 flat / 18 warped inputs (38–43 / 39–44 union) alongside 16-input holomorphic C2 (37–42).',
-    '- **Paper 07D supersession and current counts:** Paper 07D retires Witness-B and reports the zero-Witness-B flat `N5=9` range 125.37–143.38 (10.83% systematics); Pure4D peels to a Landau pole and 5.80 is the benchmark ρ4, not a derived Voronoi value. Current page counts: Paper 07 175 pp, 07A 28 pp, 07B 26 pp, 07C 41 pp, 07D 44 pp.',
+    `- **Paper 07D supersession and current counts:** ${PAPER_07D_STATUS} Current page counts: Paper 07 175 pp, 07A 28 pp, 07B 26 pp, 07C 41 pp, 07D 44 pp.`,
     '',
     '## 2. Six-Tier Epistemic Standard & Tier-D Retirements',
-    '1. `PROVEN (Lean 4)` — Machine-checked by the Lean 4 kernel (`0 sorry`, axioms subset of `[propext, Classical.choice, Quot.sound]`). Registered-node counts include supporting definitions; use `/data/lean_foundation.json`.',
+    '1. `PROVEN (Lean 4)` — Machine-checked by the Lean 4 kernel (`0 sorry`, axioms subset of `[propext, Classical.choice, Quot.sound]`). Registered-node counts cover proven theorem nodes and the sole assumed def, not total public theorem/lemma declarations; use `/data/lean_foundation.json`.',
     '2. `ALGEBRAIC IDENTITY` — Exact closed-form mathematical identity (analytic residual = 0).',
-    '3. `MEASURED (Audited)` — Empirical benchmark whose paper has a public audit record/link (automated model-assisted or internal reviews included; these are NOT independent human peer review unless explicitly recorded as such).',
+    `3. \`MEASURED (Audited)\` — Empirical measurement with pre-registered endpoints and raw receipts that requires ${MEASURED_AUDIT_RULE}`,
     '4. `PRELIMINARY / EXPLORATORY` — Reproducible early finding or Candidate Framework component (active Lattice Physics Tiers A–C at `/physics/`, `R3D v3.2`) not yet confirmed as completed theory.',
     '5. `HYPOTHESIS` — Falsifiable theoretical proposal with explicit kill conditions (Geometry of Consciousness `C1-C5` & perturbational `protocols-v0.9`, emergent gravity open frontiers).',
     '6. `FALSIFIED / RETIRED` — Refuted or retired paths preserved permanently in public view: legacy `1/137.036` scalar-BKT (`EXP-LP-033/034/035`, archived at `/physics/alpha/`), `[H-STIFF]`, Nov 2025 `CGAT`, rigid 4D crystal gravity (`A_4/B_4/F_4`), `d411` v3 history (study-defined v4 `CONFIRMED`; canonical ledger remains open; Δ=64 untested), `H7`, `E7b`, `GPT-2 C1/C4`, the `ANPHY-Sleep` v0.5 curvature interpretation (rescinded; `GoC F3-passive-static` itself remains unresolved, not formally fired), and `d429` refutations.',
@@ -2313,7 +2574,7 @@ function emitAgentFeeds(buildTokens, papers, routesManifest, canonicalLeanExplor
     '',
     '## 3. Foundation Lean 4 Formal Bedrock',
     `- Repository: \`project-89/Foundation\` (\`main @ ${leanSha}\`)`,
-    `- Machine-Checked Lean 4 Declarations: **${leanProven}** registered nodes (includes supporting defs; ${leanAssumptionDetail}, ${leanNodes} unified nodes across ${leanFiles} \`.lean\` files, ${leanEdges} import edges, ${leanRung2Modules} Rung-2 physics modules).`,
+    `- Proven theorem nodes: **${leanProven}** registered nodes and ${assumedClause} (${leanAssumptionDetail}, ${leanNodes} unified nodes across ${leanFiles} \`.lean\` files, ${leanEdges} import edges, ${leanRung2Modules} Rung-2 physics modules).`,
     `- Current registered-node breakdown: ${currentFoundationLine}; ${gocTheorems} GoC and ${bciTheorems} BCI registered declarations.`,
     `- Declaration and imports caveat: ${declarationCaveat} ${conditionalImportsCaveat}`,
     '- Axiom Allowlist: `[propext, Classical.choice, Quot.sound]` (0 custom Lean axioms).',
@@ -2328,43 +2589,47 @@ function emitAgentFeeds(buildTokens, papers, routesManifest, canonicalLeanExplor
     '- **Layer 1 (Open Science, Proofs & Universal Standards):** `Apache-2.0` (code & Lean proofs), `CC-BY-4.0` (papers, audits, prose), `MIT` (`llama.cpp-fold`). Audit records are public but predominantly automated model-assisted or internal reviews, not independent human peer review.',
     '- **Layer 2 (Anti-Enclosure Production Engines):** `AGPL-3.0-only` + Commercial Dual License (`living-mind`, `geometry-of-consciousness` suite, `lohecore`). Consult each repository for terms.',
     '',
-    ...repos.map(
-      (r) =>
-        `### ${r.name} [${r.status}${r.sha ? ' @ ' + r.sha : ''}]\n- **GitHub:** ${r.github || 'local only'} | **Checkout:** \`${r.make_target || 'standalone'}\` | **License:** ${r.license_layer} | **Portal:** \`${r.portal_href}\`\n- **Summary:** ${sanitizeEpistemicFeedLine(r.summary)}\n`
-    ),
+    ...repos.map((r) => {
+      const visibility = r.visibility || (repoIsPublic(r) ? 'public' : 'private');
+      const github = repoIsPublic(r) && r.github ? r.github : 'private source (no public GitHub link)';
+      return `### ${r.name} [${r.status}${r.sha ? ' @ ' + r.sha : ''}]\n- **GitHub:** ${github} | **Visibility:** ${visibility} | **Checkout:** \`${r.make_target || 'standalone'}\` | **License:** ${r.license_layer} | **Portal:** \`${r.portal_href}\`\n- **Summary:** ${sanitizeEpistemicFeedLine(r.summary)}\n`;
+    }),
     `## 5. Program Map (${programMapCount} Historical Entries — Concise Summaries; Full Receipts in \`/data/ecosystem_sync.json\`)`,
     `> Historical scope: these rows are archived summaries from their source commits (e.g. 3,022 nodes / 532 files, 2,269 mathematics+unrooted, EXP-LP-001–045). Current Foundation snapshot: ${currentFoundationLine}. Do not report archival counts as current.`,
     ...programMap.map((row, idx) => {
       const title = sanitizeEpistemicFeedLine(
         truncateText(String(row.title || row.principle || '').replace(/\*\*/g, ''), 96)
       );
-      const tier = Array.isArray(row.tier_tags) && row.tier_tags.length
-        ? row.tier_tags.join(', ')
-        : truncateText(String(row.evidence_tier || '').replace(/`/g, ''), 42);
+      const tier = sanitizeEpistemicFeedLine(programMapTier(row, 40));
       const repoLabel = Array.isArray(row.repos) && row.repos.length
         ? row.repos.join(', ')
         : String(row.source_repo || '').replace(/`/g, '');
       const rawSummary = String(row.summary || row.artifact || '').replace(/[*`]/g, '');
-      const rowText = `${row.title || ''} ${rawSummary}`;
+      const rowText = `${row.title || ''} ${row.summary || ''} ${row.principle || ''} ${row.artifact || ''} ${row.evidence_tier || ''}`;
       const qualifier = /platonic_rotation|constructive orthogonal rotation/i.test(rowText)
         ? ' (historical row; no public audit/prereg record; not claimed as independently audited)'
         : /knife[_ -]?edge/i.test(rowText)
           ? ' (unresolved 26-sample limited negative; not a verified falsification)'
-          : (/voluntary mouth|organ 4 mouth|synthetic benchmark/i.test(rowText) || ['pm-10', 'pm-14'].includes(row.id))
-            ? ' (historical row; synthetic benchmark, not a biological claim)'
-            : '';
-      const summary = sanitizeEpistemicFeedLine(truncateText(rawSummary, 64)) + qualifier;
+          : (/gocmeasurementinvariance|geometry of consciousness|f3-passive-static/i.test(rowText) || row.id === 'pm-33')
+            ? ' (historical row; GoC F3-passive-static unresolved/not formally fired; protocols-v0.9 synthetic calibration only; no public portal audit record)'
+            : (/voluntary mouth|organ 4 mouth|synthetic benchmark/i.test(rowText) || ['pm-10', 'pm-14'].includes(row.id))
+              ? ' (historical row; synthetic benchmark, not a biological claim)'
+              : '';
+      const summary = sanitizeEpistemicFeedLine(truncateText(rawSummary, 96)) + qualifier;
       return `${idx + 1}. **${title}** [${tier} | ${repoLabel}] — ${summary}`;
     }),
     '',
     `## 6. Research archive (${papers.length} papers)`,
     `Use \`/data/papers_catalog.json\` for the complete archive. Check \`evidence_tiers\` (full paper tiers) plus \`has_reproducer\`/\`has_receipts\`: ${withReproducer}/${papers.length} papers record a public reproducer command and ${withReceipts}/${papers.length} record pinned receipt hashes. Where a flag is false, do not claim verification from public receipts. Each \`/papers/<slug>/edition.json\` contains original document links, checksums, limits and ways to participate. Access to upstream code and raw data can vary.`,
   ], papers, [
+    '## 6b. Paper Scope Caveats (Critical Blockers Preserved in Compact Feeds)',
+    ...criticalPaperCaveats,
+    '',
     `## 7. Open Problems & Collaborator Frontiers (${openProblemsCount} Items — \`foundation/OPEN_PROBLEMS.md\`; historical counts quoted)`,
     `> Historical scope: some items quote archived registry snapshots (e.g. OP-8's 2,269 of 3,022 from 2026-12-05 and OP-15's EXP-LP-001–045). Current Foundation snapshot: ${currentFoundationLine}.`,
     ...openProblems.map(
       (op, idx) =>
-        `${idx + 1}. **[${op.discipline}] ${op.title}** (${op.section}): ${sanitizeEpistemicFeedLine(truncateText(op.body || '', 96))}`
+        `${idx + 1}. **[${op.discipline}] ${sanitizeEpistemicFeedLine(op.title || '')}** (${op.section}): ${sanitizeEpistemicFeedLine(truncateText(op.body || '', 96))}`
     ),
     '',
     '## 8. Guided Core Journey (`/learn/`), Embedded Labs (`/labs/`) & Local Commands',
@@ -2385,7 +2650,7 @@ function emitAgentFeeds(buildTokens, papers, routesManifest, canonicalLeanExplor
   // 3. /agents.txt (Plain-text agent discovery & contract)
   const agentsTxt = [
     '# agents.txt — Coherence Lattice Ecosystem (project-89/coherence-lattice)',
-    `# Auto-generated: ${syncDate} | Foundation Lean 4: main @ ${leanSha} (${leanProven} proven declarations, ${leanAssumptionShort}, ${leanNodes} nodes, ${leanSorry} sorry) | ${repoCount} repos | ${papers.length} papers | ${programMapCount} Program Map entries`,
+    `# Auto-generated: ${syncDate} | Foundation Lean 4: main @ ${leanSha} (${leanProven} proven theorem nodes and ${assumedClause}, ${leanAssumptionShort}, ${leanNodes} nodes, ${leanSorry} sorry) | ${repoCount} repos | ${papers.length} papers | ${programMapCount} Program Map entries`,
     `# Data-Scope: current Foundation snapshot is ${currentFoundationLine}. Program Map and some Open Problems rows are historical summaries from earlier commits (e.g. 3,022/532, 2,269, EXP-LP-001–045); label archival counts as historical.`,
     '',
     'Project: Coherence Lattice',
@@ -2400,6 +2665,12 @@ function emitAgentFeeds(buildTokens, papers, routesManifest, canonicalLeanExplor
     '',
     '# Preferred Machine-Readable Entry Points (Fetch these instead of scraping HTML)',
     'Agents-Handbook: /AGENTS.md',
+    'Research-Board: /RESEARCH_BOARD.md',
+    'Program-Map: /PROGRAM_MAP.md',
+    'Stewardship: /STEWARDSHIP.md',
+    'Licensing: /LICENSING.md',
+    'License: /LICENSE',
+    'License-CC-BY-4.0: /LICENSE-CC-BY-4.0',
     'LLMs-Index: /llms.txt',
     'LLMs-Full-Context: /llms-full.txt',
     'Agent-Manifest: /.well-known/agent.json',
@@ -2430,16 +2701,17 @@ function emitAgentFeeds(buildTokens, papers, routesManifest, canonicalLeanExplor
     '# Epistemic & Attribution Contract for Automated Agents',
     'Rule-1: Preserve the 6-tier evidence grading scale (PROVEN (Lean 4) | ALGEBRAIC IDENTITY | MEASURED | PRELIMINARY | HYPOTHESIS | FALSIFIED / RETIRED).',
     'Rule-2: Legacy scalar-BKT alpha = 1/137.036 (EXP-LP-033/034/035), [H-STIFF], rigid 4D crystals, and Nov 2025 CGAT are Tier-D RETIRED (archived at /physics/alpha/); active Lattice Physics (Tiers A-C) lives at /physics/. Never represent Candidate Framework gravity or C1-C5 consciousness hypotheses as Lean-proven theorems.',
-    'Rule-3: Report Lean 4 provenance accurately: ' + leanProven + ' machine-checked Lean 4 declarations (registered nodes; includes supporting defs; ' + gocTheorems + ' GoC and ' + bciTheorems + ' BCI registered declarations) with ' + assumedDisclosure + '. ' + declarationCaveat + ' ' + conditionalImportsCaveat,
+    'Rule-3: Report Lean 4 provenance accurately: ' + leanProven + ' proven theorem nodes and ' + assumedClause + ' (' + gocTheorems + ' GoC and ' + bciTheorems + ' BCI registered declarations) with ' + assumedDisclosure + '. ' + declarationCaveat + ' ' + conditionalImportsCaveat,
     'Rule-4: Report explicit negatives, nulls, limited negatives and pending evidence (Tier-D retirements, d411 v3 falsification history superseded by study-defined v4 CONFIRMED on fresh confirmatory seeds 641–660, canonical ledger remains open and Δ=64 untested, H7, E7b, GPT-2 C1′/C4 caveats; GoC F3-passive-static remains unresolved and not formally fired — 0/16 NHD-REM measures survived and only the ANPHY-Sleep v0.5 curvature rescission is clean; knife-edge is an unresolved 26-sample limited negative, not a verified falsification; lohecore Gates 19F/20B/23A/23B have no public receipts — pending evidence, not a verified hold) with equal fidelity alongside verified wins such as living-mind v0.34.0-dev (Rust 25/25 tests, d463 LANGUAGE-3), zero_nn v0.17.0, and FoldCoreArchive v0.2.2.',
-    'Paper-07D-Status: Paper 07D supersedes Witness-B (zero-Witness-B flat N5=9 range 125.37–143.38, 10.83% systematics; Pure4D peels to a Landau pole; 5.80 is benchmark ρ4, not derived Voronoi). Current counts: 07=175 pp, 07A=28 pp, 07B=26 pp, 07C=41 pp, 07D=44 pp.',
+    'Paper-07D-Status: ' + PAPER_07D_STATUS + ' Current counts: 07=175 pp, 07A=28 pp, 07B=26 pp, 07C=41 pp, 07D=44 pp.',
     'Rule-5: Find the paper in /data/papers_catalog.json and check its has_reproducer / has_receipts flags. Use receipts only when has_receipts is true and local reproduce.py scripts only when has_reproducer is true; where the relevant flag is false, state that the claim lacks a public reproducer or pinned receipt list and cite the manuscript or archive scope.',
-    'Rule-6: MEASURED (Audited) requires a public audit record/link. Most audits here are automated model-assisted or internal reviews, not independent human peer review; preserve reviewer kind and independence.',
+    'Rule-6: MEASURED (Audited) requires ' + MEASURED_AUDIT_RULE + ' Preserve reviewer kind and independence.',
     'License-Layer-1: Apache-2.0 (Lean proofs & open science code), CC-BY-4.0 (papers, docs, audits), MIT (llama.cpp-fold)',
     'License-Layer-2: AGPL-3.0-only + Commercial Dual License (living-mind, GoC executable suite, LoheCore)',
     '',
     '# Papers & Full Evidence Tiers (authoritative list in /data/papers_catalog.json)',
     ...papers.map((p) => `Paper-Evidence: ${p.slug} :: ${(p.evidence_tiers || []).join(' | ')} :: reproducer=${p.has_reproducer ? 'public' : 'none'} :: receipts=${p.has_receipts ? 'pinned' : 'none'}`),
+    ...criticalPaperCaveats.map((line) => `Paper-Caveat: ${line.replace(/^- /, '')}`),
     '',
   ].join('\n');
 
@@ -2508,8 +2780,8 @@ function emitAgentFeeds(buildTokens, papers, routesManifest, canonicalLeanExplor
       historical_rows: 'Program Map and some Open Problems entries quote archived source-commit snapshots (e.g. 3,022 nodes / 532 files, 2,269 mathematics+unrooted, EXP-LP-001–045); do not present them as current.',
       declaration_caveat: declarationCaveat,
       conditional_imports: conditionalImportsCaveat,
-      paper_07d_supersession: 'Paper 07D retires Witness-B; zero-Witness-B flat N5=9 range 125.37–143.38 (10.83% systematics); Pure4D peels to a Landau pole and 5.80 is benchmark ρ4, not derived Voronoi.',
-      audit_taxonomy: 'MEASURED (Audited) requires a public audit record/link; most audits are automated model-assisted or internal reviews, not independent human peer review.',
+      paper_07d_supersession: PAPER_07D_STATUS,
+      audit_taxonomy: 'MEASURED (Audited) requires ' + MEASURED_AUDIT_RULE,
       reproducer_flags: `Check has_reproducer/has_receipts in /data/papers_catalog.json (${withReproducer}/${papers.length} papers with public reproducer commands, ${withReceipts}/${papers.length} with pinned receipt hashes).`,
     },
     endpoints: {
@@ -2520,6 +2792,15 @@ function emitAgentFeeds(buildTokens, papers, routesManifest, canonicalLeanExplor
       genesis_experiments: '/data/genesis.json',
       genesis_proofs: '/data/genesis/proofs.json',
       agents_md: '/AGENTS.md',
+      research_board_md: '/RESEARCH_BOARD.md',
+      program_map_md: '/PROGRAM_MAP.md',
+      stewardship_md: '/STEWARDSHIP.md',
+      licensing_md: '/LICENSING.md',
+      license: '/LICENSE',
+      license_cc_by_4_0: '/LICENSE-CC-BY-4.0',
+      rungs_architecture_md: '/RUNGS_ARCHITECTURE.md',
+      research_methodology_md: '/RESEARCH_METHODOLOGY.md',
+      intelligence_conjecture_md: '/INTELLIGENCE_CONJECTURE.md',
       llms_txt: '/llms.txt',
       llms_full_txt: '/llms-full.txt',
       agents_txt: '/agents.txt',
@@ -2573,7 +2854,9 @@ function emitAgentFeeds(buildTokens, papers, routesManifest, canonicalLeanExplor
     repositories: repos.map((r) => ({
       id: r.id,
       name: r.name,
-      github: r.github || null,
+      github: repoIsPublic(r) ? (r.github || null) : null,
+      github_public: repoIsPublic(r),
+      visibility: r.visibility || (repoIsPublic(r) ? 'public' : 'private'),
       submodule_path: r.submodule_path,
       status: r.status,
       sha: r.sha,
@@ -2589,12 +2872,13 @@ function emitAgentFeeds(buildTokens, papers, routesManifest, canonicalLeanExplor
       has_receipts: !!p.has_receipts,
       audit_records_available: !!p.audit_records_available,
     })),
+    paper_scope_caveats: criticalPaperCaveats.map((line) => line.replace(/^- /, '')),
     agent_rules: [
       'Prefer /AGENTS.md, /llms.txt, /llms-full.txt, and /data/*.json over scraping HTML.',
       'Strictly distinguish Lean-4-proven theorems from algebraic identities, audited measurements, exploratory hypotheses, and falsified or retired paths.',
       'Legacy scalar-BKT alpha = 1/137.036 (EXP-LP-033/034/035), [H-STIFF], Nov 2025 CGAT, and 35 Tier-D ledger entries (not all formally falsified; conditional/numerical/internal controls included) are documented as retired (archived at /physics/alpha/ & /physics/falsification/); active Living-Lattice 4D/5D Physics (Papers 07A–07D + 175-pp. Paper 07 R10-R2 Archive, CliffordMotherPrimitive, CliffordCLR, Modules 72-80, Tiers A-C) lives at /physics/.',
-      `Lean 4 core has ${assumedDisclosure}; ${declarationCaveat} ${conditionalImportsCaveat} Report negative results, limited negatives, and pending evidence (d411 v3 history superseded by study-defined v4 CONFIRMED — canonical ledger remains open and Δ=64 untested, H7, E7b, GPT-2 null, GoC F3-passive-static remains unresolved and not formally fired (0/16 measures survived in the NHD-REM sleep reanalysis); knife-edge is an unresolved limited negative; lohecore Gates 19F/20B/23A/23B have no public receipts — pending, not a verified hold) transparently alongside verified milestones (living-mind v0.34.0-dev, zero_nn, FoldCoreArchive v0.2.2). Paper 07D supersedes Witness-B (zero-Witness-B flat N5=9 range 125.37–143.38, 10.83% systematics; 5.80 is benchmark ρ4, not derived Voronoi).`,
-      'MEASURED (Audited) requires a public audit record/link; label automated model-assisted/internal audits as not independent human peer review, and check has_reproducer/has_receipts before claiming public receipt verification.',
+      `Lean 4 core has ${assumedDisclosure}; ${declarationCaveat} ${conditionalImportsCaveat} Report negative results, limited negatives, and pending evidence (d411 v3 history superseded by study-defined v4 CONFIRMED — canonical ledger remains open and Δ=64 untested, H7, E7b, GPT-2 null, GoC F3-passive-static remains unresolved and not formally fired (0/16 measures survived in the NHD-REM sleep reanalysis); knife-edge is an unresolved limited negative; lohecore Gates 19F/20B/23A/23B have no public receipts — pending, not a verified hold) transparently alongside verified milestones (living-mind v0.34.0-dev, zero_nn, FoldCoreArchive v0.2.2). ${PAPER_07D_STATUS}`,
+      'MEASURED (Audited) requires ' + MEASURED_AUDIT_RULE + ' Check has_reproducer/has_receipts before claiming public receipt verification.',
       'Frame analyses strictly in terms of physics, mathematics, and natural geometry.',
     ],
   };
@@ -2618,11 +2902,21 @@ function emitAgentFeeds(buildTokens, papers, routesManifest, canonicalLeanExplor
       /\bpeer_reviewer\b/,
       /\bpassive test failed\b/i,
       /\bfailed\s+`?F3-passive-static/i,
+      /requires a public audit record\/link/i,
+      /automated model-assisted or internal reviews included/i,
+      /includes supporting defs/i,
+      /proven declarations is a registered-node count/i,
     ];
     for (const stale of stalePatterns) {
       if (stale.test(content)) {
         throw new Error(`Feed sanity failure: "${name}" contains stale claim ${stale}`);
       }
+    }
+    if (!content.includes('11-past-future-hankel-living-hippocampus') ||
+        !/NO-GO/.test(content) ||
+        !/(?:no R3|R3 closure|closure audit)/i.test(content) ||
+        !/reviewed-manuscript hash/i.test(content)) {
+      throw new Error(`Feed sanity failure: "${name}" is missing the Paper 11 NO-GO / no-R3 / reviewed-hash caveat`);
     }
   }
   const llmsFullBytes = Buffer.byteLength(llmsFull, 'utf8');
@@ -2658,6 +2952,9 @@ function bundlePosthog() {
     if (parsed.protocol !== 'https:' || parsed.origin !== host.replace(/\/$/, '')) {
       throw new Error('POSTHOG_HOST must be an https origin');
     }
+    if (!POSTHOG_ALLOWED_HOSTS.has(parsed.origin)) {
+      throw new Error(`POSTHOG_HOST must match the CSP allowlist (${[...POSTHOG_ALLOWED_HOSTS].join(', ')})`);
+    }
   }
   if (!projectKey || !host) {
     fs.writeFileSync(outfile, '/* PostHog analytics disabled: POSTHOG_PROJECT_TOKEN or POSTHOG_HOST unset. */\n');
@@ -2675,6 +2972,7 @@ function bundlePosthog() {
 }
 
 function build() {
+  validatePublicMetadata();
   emptyDir(DIST_DIR);
 
   const katexFontCount = copyVendoredKatex();
@@ -2716,8 +3014,10 @@ function build() {
   const footerTpl = fs.readFileSync(path.join(PARTIALS_DIR, 'footer.html'), 'utf8');
   const readingsTpl = fs.readFileSync(path.join(PARTIALS_DIR, 'readings.html'), 'utf8');
 
-  const pageFiles = walkFiles(PAGES_DIR, (_f, name) => name.endsWith('.html'));
-  const diskRelPaths = new Set(pageFiles.map((fp) => path.relative(PAGES_DIR, fp).split(path.sep).join('/')));
+  const aliasRelPaths = new Set(Object.keys(navTree.routeAliases || {}));
+  const allPageFiles = walkFiles(PAGES_DIR, (_f, name) => name.endsWith('.html'));
+  const diskRelPaths = new Set(allPageFiles.map((fp) => path.relative(PAGES_DIR, fp).split(path.sep).join('/')));
+  const pageFiles = allPageFiles.filter((fp) => !aliasRelPaths.has(path.relative(PAGES_DIR, fp).split(path.sep).join('/')));
   const canonicalLeanExplorerPath = diskRelPaths.has('lean/explorer.html')
     ? 'lean/explorer.html'
     : 'lean/02-explorer.html';
@@ -2739,6 +3039,7 @@ function build() {
     genesisCinema(escapeHtml),
     ...buildPaperPages(papers, canonicalLeanExplorerPath),
   ];
+  checkMirroredDocLinks();
 
   const lean = JSON.parse(fs.readFileSync(path.join(SRC_DIR, 'data', 'lean_foundation.json'), 'utf8'));
   const sources = buildLeanSources({ repoRoot: REPO_ROOT, distDir: DIST_DIR, registry: lean });
@@ -2813,6 +3114,36 @@ function build() {
     const record = papers.find(p => canonicalPath === `/papers/${p.slug}/` || canonicalPath === p.reading.reader)?.reading.record;
     const ogType = relPath === 'index.html' || relPath.endsWith('/index.html') && !relPath.startsWith('papers/') ? 'website' : 'article';
     const robotsMeta = meta.robots ? `\n<meta name="robots" content="${escapeHtml(meta.robots)}">` : '';
+    const pedagogyHtml = renderPedagogyBox(pedagogyTpl, navTree, relPath, meta, body, rootRel);
+    let processedBody = body.replaceAll('{{PEDAGOGY_BOX}}', pedagogyHtml).replace('{{JOURNEY_CARDS}}', journeyCards).replace('{{STUDIO_GALLERY}}', () => studioGallery);
+    if (canonicalPath === '/curriculum/') processedBody = processedBody.replace('{{COURSE_MAP}}', () => renderMap(curriculum.guide, escapeHtml));
+    if (canonicalPath === plans.url) processedBody = processedBody.replace('{{COURSE_PLANS}}', () => renderPlans(plans,escapeHtml));
+    if (canonicalPath === '/study/') processedBody = processedBody.replace('{{STUDY_LIBRARY}}', () => renderLibrary(curriculum.guide, escapeHtml));
+    if (lesson) processedBody = renderLesson(processedBody, lesson, escapeHtml, curriculum.guide);
+    for (const [t, live] of Object.entries(trackStatus)) {
+      const pill = live
+        ? '<span class="status-pill proven">Live</span>'
+        : '<span class="status-pill preliminary">Planned Pillar</span>';
+      processedBody = processedBody.replaceAll(`{{TRACK_PILL_${t}}}`, pill);
+    }
+    const stripMathScan = (html) => html
+      .replace(/<script\b[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<(noscript|pre|code|kbd|samp|textarea|svg)\b[\s\S]*?<\/\1>/gi, ' ');
+    const scannedBody = stripMathScan(processedBody);
+    const preRenderedMath = /class="katex\b/.test(processedBody);
+    const rawMath = /\$\$|\$[^$\n]{1,200}\$|\\\[|\\\(|\\(?:frac|sum|int|prod|partial|nabla|alpha|beta|gamma|delta|theta|lambda|rho|phi|psi|omega|cdot|times|leq|geq|neq|approx|equiv|mathbb|mathcal|text|sqrt)\b/.test(scannedBody);
+    const dynamicMathScripts = new Set(['/js/lean/explorer.js', '/js/genesis/app.js']);
+    const dynamicMath = (meta.scripts || []).some((s) => dynamicMathScripts.has(s)) ||
+      /\brenderMath(?:InElement)?\s*\(|\bwindow\.katex\b/.test(processedBody);
+    const isPreRenderedReader = /^papers\/[^/]+\/read\/index\.html$/.test(relPath);
+    const needsKatexCss = preRenderedMath || rawMath || dynamicMath;
+    const needsKatexJs = !isPreRenderedReader && (rawMath || dynamicMath);
+    const pageTokens = {
+      ...buildTokens,
+      '{{KATEX_CSS}}': needsKatexCss ? '<link rel="stylesheet" href="{{ROOT}}/vendor/katex/katex.min.css">' : '',
+      '{{KATEX_SCRIPTS}}': needsKatexJs ? '<script defer src="{{ROOT}}/vendor/katex/katex.min.js"></script>\n<script defer src="{{ROOT}}/vendor/katex/contrib/auto-render.min.js"></script>' : '',
+    };
     const headHtml = applyTokens(
       headTpl
         .replace('</head>', () => journeyHead(meta, relPath, SRC_DIR) + '</head>')
@@ -2838,7 +3169,7 @@ function build() {
           : canonicalPath.startsWith('/genesis/') ? 'Genesis. An ocean of gold and blue waves. Each point of light is a clock.'
           : 'Coherence Lattice asks “Is there a law of intelligence?” A golden lattice of light hangs above a mountain lake.'))
         .replaceAll('{{ROBOTS_META}}', robotsMeta),
-      buildTokens
+      pageTokens
     );
 
     const applyTopActive = (tpl) => {
@@ -2881,8 +3212,6 @@ function build() {
       : sidebarTreeHtml;
     const sidebarHtml = applyTopActive(sidebarTpl).replaceAll('{{SIDEBAR_TREE}}', () => maps);
 
-    const pedagogyHtml = renderPedagogyBox(pedagogyTpl, navTree, relPath, meta, body, rootRel);
-
     const scriptSet = new Set(['/js/common.js', ...(meta.scripts || [])]);
     if (lesson) scriptSet.add('/js/study.js');
     const scriptTags = Array.from(scriptSet)
@@ -2892,18 +3221,6 @@ function build() {
     const footerHtml = footerTpl
       .replaceAll('{{NAV_LINKS}}', renderNavLinks(relPath, paginationGraph, rootRel))
       .replaceAll('{{SCRIPT_TAGS}}', scriptTags);
-
-    let processedBody = body.replaceAll('{{PEDAGOGY_BOX}}', pedagogyHtml).replace('{{JOURNEY_CARDS}}', journeyCards).replace('{{STUDIO_GALLERY}}', () => studioGallery);
-    if (canonicalPath === '/curriculum/') processedBody = processedBody.replace('{{COURSE_MAP}}', () => renderMap(curriculum.guide, escapeHtml));
-    if (canonicalPath === plans.url) processedBody = processedBody.replace('{{COURSE_PLANS}}', () => renderPlans(plans,escapeHtml));
-    if (canonicalPath === '/study/') processedBody = processedBody.replace('{{STUDY_LIBRARY}}', () => renderLibrary(curriculum.guide, escapeHtml));
-    if (lesson) processedBody = renderLesson(processedBody, lesson, escapeHtml, curriculum.guide);
-    for (const [t, live] of Object.entries(trackStatus)) {
-      const pill = live
-        ? '<span class="status-pill proven">Live</span>'
-        : '<span class="status-pill preliminary">Planned Pillar</span>';
-      processedBody = processedBody.replaceAll(`{{TRACK_PILL_${t}}}`, pill);
-    }
 
     const landingClass = meta.landing ? ' landing' : '';
     const wideClass = meta.wide ? ' wide' : '';
@@ -2916,7 +3233,7 @@ function build() {
         'aria-controls="site-sidebar"', 'aria-controls="site-sidebar" aria-haspopup="dialog"'
       ));
     }
-    const fullHtml = applyTokens(
+    let fullHtml = applyTokens(
       (genesis ? [
         headHtml.split('<body')[0]
           .replace(/<link rel="stylesheet" href="[^"]*\/styles\/[^"]+">\s*/g, '')
@@ -2948,6 +3265,7 @@ function build() {
         .replaceAll('{{ROOT}}', rootRel),
       buildTokens
     );
+    fullHtml = canonicalizeLegacyLinks(fullHtml, navTree.routeAliases);
 
     // Final HTML sanity assertions: zero external CDNs & zero doubled <title>
     const titleMatch = fullHtml.match(/<title>([\s\S]*?)<\/title>/i);
@@ -2975,6 +3293,18 @@ function build() {
     }
   }
 
+  for (const lab of FLAGSHIP_LABS) {
+    if (!labRouteSet.has(lab.route)) continue;
+    const track = lab.cat === 'manifold' ? 'manifold' : lab.cat === 'mind' ? 'mind' : 'physics';
+    routesManifest.push({
+      route: '/' + lab.route,
+      title: lab.title,
+      track,
+      pillar: resolvePillarForTrack(navTree, track),
+      layerTags: ['interactive', 'evidence'],
+    });
+  }
+
   fs.writeFileSync(
     path.join(DIST_DIR, 'routes.json'),
     JSON.stringify({ generated_at: new Date().toISOString(), routes: routesManifest }, null, 2) + '\n',
@@ -2992,16 +3322,8 @@ function build() {
     const cleanUrl = `${SITE_ORIGIN}${r.route.replace(/\/index\.html$/, '/')}`;
     if (seenSitemap.has(cleanUrl)) continue;
     seenSitemap.add(cleanUrl);
-    const priority = r.route === '/' ? '1.0' : (r.route.startsWith('/learn/') || r.route.startsWith('/papers/') || r.route === '/mission/index.html') ? '0.9' : '0.7';
+    const priority = r.route === '/' ? '1.0' : (r.route.startsWith('/learn/') || r.route.startsWith('/papers/') || r.route === '/mission/index.html') ? '0.9' : r.route.startsWith('/labs/') ? '0.8' : '0.7';
     sitemapUrls.push({ loc: cleanUrl, priority });
-  }
-  for (const lab of FLAGSHIP_LABS) {
-    if (!labRouteSet.has(lab.route)) continue;
-    const cleanUrl = `${SITE_ORIGIN}${lab.url}`;
-    if (!seenSitemap.has(cleanUrl)) {
-      seenSitemap.add(cleanUrl);
-      sitemapUrls.push({ loc: cleanUrl, priority: '0.8' });
-    }
   }
   const sitemapXml = [
     '<?xml version="1.0" encoding="UTF-8"?>',

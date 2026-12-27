@@ -34,7 +34,7 @@ site-sync:
 	npm --prefix site run sync:auto
 
 site-sync-live:
-	node site/scripts/ingest_data.mjs --submodules-only
+	node site/scripts/ingest_data.mjs
 
 site-build:
 	npm --prefix site run build

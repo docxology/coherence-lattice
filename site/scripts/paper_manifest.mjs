@@ -32,18 +32,44 @@ export const manuscripts = ['MANUSCRIPT.md','main.tex','paper.md','GEOMETRY_OF_C
 
 const AI_REVIEWER = /\b(?:Claude|Opus|Fable|Neon|Codex|GPT(?:-[\w.]+)?|Gemini|Astra|LLM|AI\s+model)\b/i;
 const HUMAN_AUDIT_KIND = /\b(?:human|journal|editor|peer[\s_-]*review|referee)\b/i;
-const NEGATED_REVIEW_KIND = /\b(?:not|non)[\s_-]+(?:human|peer|independent|journal|external)(?:[\s_-]+(?:peer)?[\s_-]*review)?\b|\bnot\s+peer\b/i;
+const NEGATED_REVIEW_KIND = new RegExp([
+  '\\b(?:not|non)[\\s_-]+(?:a[\\s_-]+)?(?:human[\\s_-]+)?(?:peer[\\s_-]*review|human[\\s_-]*review|journal[\\s_-]*(?:acceptance|decision|review)|external[\\s_-]*review)\\b',
+  '\\b(?:no|without|never)[\\s_-]+(?:a[\\s_-]+)?(?:human[\\s_-]+)?(?:peer[\\s_-]*review|human[\\s_-]*review|independent[\\s_-]*(?:human[\\s_-]*)?(?:peer[\\s_-]*)?review)\\b',
+  '\\bnot[\\s_-]+(?:a[\\s_-]+)?(?:independently|independent)[\\s_-]+(?:human[\\s_-]+)?(?:peer[\\s_-]*)?review(?:ed)?\\b',
+  '\\bnot[\\s_-]+peer\\b',
+].join('|'), 'i');
+const NEGATED_INDEPENDENCE_REVIEW = /\b(?:not|no|without)[\s_-]+(?:independently[\s_-]+)?(?:human[\s_-]+)?peer[\s_-]*review(?:ed)?\b/i;
 const AUTHOR_COMPILED_KIND = /\bauthor[\s_-]*(?:compiled|summary)\b|\bsummary\b/i;
 const AUTOMATED_KIND = /\b(?:automated|ai|model|llm)\b/i;
 const JOURNAL_HUMAN_KIND = /\b(?:human[\s_-]*peer[\s_-]*review|human[\s_-]*review|journal[\s_-]*(?:decision|acceptance|review)|editor[\s_-]*(?:decision|acceptance|review)|independent\s+peer[\s_-]*review)\b/i;
-const NOT_INDEPENDENT = /\b(?:internal|author[\s_-]+compiled|automated|model|not[\s_-]*independent|ai)\b/i;
+const NOT_INDEPENDENT = /\b(?:internal|author[\s_-]+(?:compiled|commissioned)|commissioned|automated|model|not[\s_-]*independently?|no[\s_-]+independent|without[\s_-]+independent|ai)\b/i;
 const DECLARED_INDEPENDENT = /^\s*(?:independent|external)(?:\s+human(?:\s+peer)?\s+review)?\s*$/i;
-const BLOCKING_VERDICT = /\b(?:NO[- ]?GO(?![A-Za-z])|ON\s+HOLD(?![A-Za-z])|HELD(?![A-Za-z-])|REJECT(?:ED)?\b|FAIL(?:ED)?\b|REVISE(?![A-Za-z]))/i;
+const BLOCKING_VERDICT = /\b(?:NO[- ]?GO(?![A-Za-z])|ON\s+HOLD(?![A-Za-z])|\bHOLD\b|HELD(?![A-Za-z-])|BLOCKED\b|REJECT(?:ED)?\b|FAIL(?:ED)?\b|REVIS(?:E|ED|ION|IONS)(?![A-Za-z])|NEEDS?\s+REVISION|REVISION\s+REQUIRED|REQUEST(?:S|ED|ING)?\s+CHANGES?|CHANGES?\s+REQUESTED|MUST[- ]?FIX|REQUIRED\s+BEFORE|open\s+P\d+(?![A-Za-z0-9])|P\d+\s+(?:items?\s+)?to\s+fix|P\d+\s+fix(?:es)?\b|P\d+\b[^.;\n]*?\b(?:must\s+(?:be\s+)?(?:fix|correct|address|revise|remediate)|fix(?:es)?\s+(?:are\s+)?required|required\s+before))/i;
+const NEGATED_CLEARED_VERDICT = /\b(?:NOT|NO|NEVER)\s+(?:A\s+)?(?:FULLY\s+)?(?:APPROV(?:ED|AL)|ACCEPT(?:ED|ANCE)?|PASS(?:ED)?|CLEAR(?:ED)?|CLOSED|SIGN(?:ED)?[- ]?OFF|RESOLVED|CLEAN)\b/i;
 const CLEARED_VERDICT = /\b(?:PASS|ACCEPT(?:ED)?|APPROVE(?:D)?|CLEAN|SIGN[- ]?OFF|RESOLVED|CLOSED)\b/i;
 // A conditional/caveated PASS is not a cleared audit for MEASURED or
 // accepted/publication purposes. Same-string "resolved/fixed/closed" wording
 // never erases a NO-GO/HELD/REVISE blocker; only a later review can clear it.
-const CONDITIONAL_VERDICT = /\b(?:conditional|with\s+(?:minor\s+)?caveats?|pending|unresolved|not\s+resolved)\b/i;
+const CONDITIONAL_VERDICT = /\b(?:conditional(?:ly)?|with\s+(?:minor\s+)?caveats?|pending|unresolved|not\s+resolved|open\s+P\d+(?![A-Za-z0-9])|P\d+\s+fix(?:es)?|P\d+\s+(?:items?\s+)?to\s+fix|must[- ]?fix|required\s+before|needs?\s+revision|revision\s+required|request(?:s|ed)?\s+changes?)\b/i;
+const NEGATED_APPROVAL_PHRASES = [
+  /\bNOT\s+(?:A\s+)?(?:INDEPENDENT(?:LY)?\s+)?(?:HUMAN\s+)?(?:PEER[\s_-]*)?REVIEW(?:ED)?\b/gi,
+  /\bNO\s+(?:HUMAN\s+)?(?:PEER[\s_-]*)?REVIEW(?:ED)?\b/gi,
+  /\bWITHOUT\s+(?:HUMAN\s+|INDEPENDENT\s+)?(?:PEER[\s_-]*)?REVIEW(?:ED)?\b/gi,
+  /\bNOT\s+(?:ACCEPTED|PUBLISHED)\b/gi,
+  /\bNO\s+(?:ACCEPTANCE|PUBLICATION)\b/gi,
+];
+
+// Remove explicit negation before looking for an acceptance/peer-review claim.
+export function stripNegatedApprovalClaims(value) {
+  let text = String(value || '');
+  for (const pattern of NEGATED_APPROVAL_PHRASES) text = text.replace(pattern, ' ');
+  return text;
+}
+
+export function claimsAcceptanceOrPeerReview(value) {
+  return /\b(?:ACCEPT(?:ED|ANCE)?|PUBLISH(?:ED|ATION)?|PEER[- ]?REVIEWED)\b/i
+    .test(stripNegatedApprovalClaims(value));
+}
 
 export function texTitle(raw) {
   const start = /\\title(?:\[[^\]]*\])?\s*\{/.exec(raw);
@@ -103,8 +129,9 @@ export function auditClassification(a) {
     ? a.independence.trim() : '';
   const automatedReviewer = AI_REVIEWER.test(reviewer);
   const authorCompiled = AUTHOR_COMPILED_KIND.test(explicitKind) || AUTHOR_COMPILED_KIND.test(reviewer);
-  const negatedHuman = NEGATED_REVIEW_KIND.test(explicitKind) || /\bnot\s+(?:a\s+)?(?:human\s+)?peer\s+review\b/i.test(reviewer);
-  const negatedReview = negatedHuman || /\bnot[\s_-]+peer\b/i.test(explicitKind) || /\bnot\s+(?:a\s+)?peer\s+review\b/i.test(reviewer);
+  const negatedReview = NEGATED_REVIEW_KIND.test(explicitKind)
+    || NEGATED_REVIEW_KIND.test(reviewer)
+    || NEGATED_INDEPENDENCE_REVIEW.test(explicitIndependence);
   const explicitAutomated = !authorCompiled && AUTOMATED_KIND.test(explicitKind);
   const kind = explicitKind || (authorCompiled ? 'author-compiled summary'
     : automatedReviewer ? 'automated model audit' : 'internal audit record');
@@ -117,32 +144,56 @@ export function auditClassification(a) {
 
 export function verdictStatus(a) {
   const verdict = String(a?.verdict || '');
-  const blocking = BLOCKING_VERDICT.test(verdict);
-  const cleared = CLEARED_VERDICT.test(verdict);
+  const negatedCleared = NEGATED_CLEARED_VERDICT.test(verdict);
+  const blocking = BLOCKING_VERDICT.test(verdict) || negatedCleared;
+  const cleared = CLEARED_VERDICT.test(verdict) && !blocking;
   const conditional = CONDITIONAL_VERDICT.test(verdict);
-  return { blocking, cleared: cleared && !blocking, conditional };
+  return { blocking, cleared, conditional };
+}
+
+function parseIsoDate(value) {
+  if (typeof value !== 'string') return null;
+  const match = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(value.trim());
+  if (!match) return null;
+  const year = Number(match[1]), month = Number(match[2]);
+  const day = match[3] != null ? Number(match[3]) : 1;
+  if (year < 1 || month < 1 || month > 12 || day < 1) return null;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  return date.getTime();
 }
 
 function chronologyKey(a, index) {
-  const source = [a?.date, a?.round, a?.path].filter(Boolean).join(' ');
-  const dm = /\b(\d{4}-\d{2}-\d{2})\b/.exec(source);
+  let date = null;
+  if (a?.date != null) {
+    date = parseIsoDate(a.date);
+  } else {
+    const source = [a?.round, a?.path].filter(Boolean).join(' ');
+    for (const match of source.matchAll(/\b(\d{4}-\d{2}-\d{2})\b/g)) {
+      const parsed = parseIsoDate(match[1]);
+      if (parsed != null) { date = parsed; break; }
+    }
+  }
   const rm = /\bR(\d+)\b/i.exec(String(a?.round || ''));
-  return { date: dm ? Date.parse(dm[1]) : null, round: rm ? Number(rm[1]) : -1, index };
+  return { date, round: rm ? Number(rm[1]) : -1, index };
 }
 
-// Sort by explicit date, then ISO date in round/path, then R-number, then
-// original array order. Legacy no-date records keep their declared order unless
-// another record carries a date.
-export function chronologicalAudits(audits) {
+function chronologicalEntries(audits) {
   const entries = (audits || []).map((a, index) => ({ a, index, key: chronologyKey(a, index) }));
-  const anyDate = entries.some(e => e.key.date != null);
   entries.sort((x, y) => {
-    if (anyDate && x.key.date != null && y.key.date != null && x.key.date !== y.key.date) return x.key.date - y.key.date;
-    if (anyDate && (x.key.date == null) !== (y.key.date == null)) return x.key.date == null ? -1 : 1;
+    if (x.key.date != null && y.key.date != null && x.key.date !== y.key.date) return x.key.date - y.key.date;
+    if ((x.key.date == null) !== (y.key.date == null)) return x.key.date == null ? 1 : -1;
     if (x.key.round !== -1 && y.key.round !== -1 && x.key.round !== y.key.round) return x.key.round - y.key.round;
     return x.index - y.index;
   });
-  return entries.map(e => e.a);
+  return entries;
+}
+
+// Sort by explicit valid ISO date, then ISO date in round/path, then R-number,
+// then original array order. Undated or malformed-date records sort after dated
+// records so they can never move ahead of a dated blocker.
+export function chronologicalAudits(audits) {
+  return chronologicalEntries(audits).map(e => e.a);
 }
 
 function sha256Bytes(bytes) {
@@ -189,17 +240,33 @@ export function auditHashBoundToCurrent(a, currentSha256) {
 // bound to the current manuscript bytes (when a current hash is supplied). A
 // blocking verdict always overrides approvals in the same record; a late
 // NO-GO/HELD/REVISE always blocks regardless of same-string "resolved" wording.
+function entryIsLater(blocker, entry) {
+  const b = blocker.key, c = entry.key;
+  if (b.date != null && c.date != null) {
+    if (b.date !== c.date) return c.date > b.date;
+    if (b.round !== -1 && c.round !== -1 && b.round !== c.round) return c.round > b.round;
+    return c.index > b.index;
+  }
+  if (b.date != null || c.date != null) return false;
+  if (b.round !== -1 && c.round !== -1) return c.round > b.round || (c.round === b.round && c.index > b.index);
+  if (b.round === -1 && c.round === -1) return c.index > b.index;
+  return false;
+}
+
 export function hasBlockingAudit(audits, { manuscriptBytes = null, manuscriptSha256 = null } = {}) {
   const currentSha = manuscriptSha256 || (manuscriptBytes ? sha256Bytes(manuscriptBytes) : null);
-  let open = false;
-  for (const a of chronologicalAudits(audits)) {
+  let openBlocker = null;
+  for (const entry of chronologicalEntries(audits)) {
+    const a = entry.a;
     const { blocking, cleared, conditional } = verdictStatus(a);
-    if (blocking) open = true;
-    else if (cleared && !conditional && open) {
-      if (!currentSha || auditHashBoundToCurrent(a, currentSha)) open = false;
+    if (blocking) {
+      openBlocker = entry;
+    } else if (openBlocker && cleared && !conditional) {
+      if (currentSha && !auditHashBoundToCurrent(a, currentSha)) continue;
+      if (entryIsLater(openBlocker, entry)) openBlocker = null;
     }
   }
-  return open;
+  return Boolean(openBlocker);
 }
 
 function reviewedArtifactOk(a) {
@@ -213,6 +280,7 @@ export function validateAuditRecord(a, manuscriptBytes, {
   resolvePrompt = null,
   manuscriptSha256 = null,
 } = {}) {
+  if (a?.date != null) check(parseIsoDate(a.date) != null, 'invalid audit date');
   for (const key of ['kind', 'independence', 'model', 'reviewer_model', 'prompt', 'prompt_note',
     'reviewed_artifact', 'reviewed_revision', 'hash_status']) {
     if (a[key] != null) text(a[key], 'audit ' + key);
@@ -361,17 +429,22 @@ export function supportsMeasuredAudit(a, manuscriptBytes, options = {}) {
 // hash_status: "not-recorded". Such a record can be displayed and validated
 // but never supports MEASURED or accepted/published.
 export function validateDisplayableAudit(a, { resolvePrompt = null } = {}) {
+  check(a && typeof a === 'object' && !Array.isArray(a), 'audit record');
+  check(typeof a.hash_status === 'string' && ['recorded', 'not-recorded'].includes(a.hash_status.trim().toLowerCase()),
+    'displayable audit requires explicit hash_status');
+  check(reviewedArtifactOk(a), 'displayable audit requires reviewed_artifact');
+  const recorded = a.hash_status.trim().toLowerCase() === 'recorded';
   return validateAuditRecord(a, null, {
     requireMetadata: true,
-    requireHash: false,
-    allowUnboundHash: true,
+    requireHash: recorded,
+    allowUnboundHash: !recorded,
     resolvePrompt,
   });
 }
 
 // AI review/verification assistance must never appear under human peer-review
 // role names in public records.
-function publicRolesForPerson(person) {
+export function publicRolesForPerson(person) {
   if (!person || typeof person !== 'object' || !Array.isArray(person.roles)) return person;
   if (!AI_REVIEWER.test(String(person.name || ''))) return person;
   return {
@@ -382,6 +455,8 @@ function publicRolesForPerson(person) {
         normalized === 'peer reviewer' || normalized === 'peer review'
         || normalized === 'reviewer' || normalized === 'automated model audit'
         || normalized === 'automated model reviewer' || normalized === 'model audit'
+        || /^automated\s+(?:review|model)\s+assistance(?:\s*\(.*\))?$/.test(normalized)
+        || /^internal\s+(?:ai\s+)?review\s+assistance(?:\s*\(.*\))?$/.test(normalized)
       ) {
         return 'internal AI review assistance (NOT independent peer review)';
       }
@@ -389,6 +464,8 @@ function publicRolesForPerson(person) {
         normalized === 'verifier' || normalized === 'verification'
         || normalized === 'code verifier' || normalized === 'model verifier'
         || normalized === 'automated model verifier' || normalized === 'model verification'
+        || /^internal\s+(?:ai\s+)?verification(?:\s*\(.*\))?$/.test(normalized)
+        || /^automated\s+(?:model\s+)?verification(?:\s*\(.*\))?$/.test(normalized)
       ) {
         return 'internal AI verification assistance (NOT independent peer review)';
       }
@@ -420,7 +497,7 @@ export function publicSafeManifest(m) {
 
 // Revalidate snapshots on shallow builds. Verify bytes only in a full leaf checkout.
 export function validatePaper(m, { repo, subpath, proven, root, readBlob, manuscriptSha256: providedSha = null,
-  allowUnboundAutomated = false }) {
+  allowUnboundAutomated = false, resolvePrompt: providedResolvePrompt = null }) {
   check(m?.schema_version === 1, 'schema_version must be 1');
   check(!/(?:\/(?:Users|home)\/[^/]+\/|[A-Za-z]:[\\/]+Users[\\/])/i.test(JSON.stringify(m)), 'workstation path');
   check(/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(text(m.slug, 'slug')) && !isHeld(m.slug), 'invalid or held slug');
@@ -474,6 +551,10 @@ export function validatePaper(m, { repo, subpath, proven, root, readBlob, manusc
   const currentSha = providedSha || (manuscriptBytes ? sha256Bytes(manuscriptBytes) : null);
   const readPrompt = name => {
     const rel = relative(name);
+    if (providedResolvePrompt) {
+      const found = providedResolvePrompt(rel);
+      if (found != null) return found;
+    }
     const tryRead = candidate => {
       try {
         if (readBlob) return readBlob(candidate);
@@ -490,7 +571,7 @@ export function validatePaper(m, { repo, subpath, proven, root, readBlob, manusc
     if (found != null) return found;
     return tryRead(rel);
   };
-  const hasFileAccess = Boolean(root || readBlob);
+  const hasFileAccess = Boolean(root || readBlob || providedResolvePrompt);
   const audits = array(m.audits, 'audits', measured);
   for (const a of audits) {
     check(a && typeof a === 'object' && !Array.isArray(a), 'audit record');
@@ -499,11 +580,15 @@ export function validatePaper(m, { repo, subpath, proven, root, readBlob, manusc
     const c = auditClassification(a);
     const explicitAutomatedKind = typeof a.kind === 'string' && a.kind.trim()
       && AUTOMATED_KIND.test(a.kind) && !AUTHOR_COMPILED_KIND.test(a.kind);
-    const requiresMetadata = Boolean(explicitAutomatedKind || measured || accepted);
-    // Legacy records without an explicit kind are classified conservatively and
-    // cannot support measured/accepted without completed metadata. New/updated
-    // explicit automated audits and all measured/accepted manifests are strict.
+    // Every automated/model audit requires complete metadata at every status,
+    // whether or not it claims MEASURED/accepted. Source-ingestion paths may
+    // explicitly pass allowUnboundAutomated for a documented pre-enrichment
+    // source manifest lacking an explicit kind; editions and manifests validate
+    // strictly by default.
     const legacyUnbound = allowUnboundAutomated && c.automated && !measured && !accepted;
+    const legacySourceAudit = legacyUnbound && !(typeof a.kind === 'string' && a.kind.trim());
+    const requiresMetadata = Boolean(explicitAutomatedKind
+      || (!legacySourceAudit && (c.automated || measured || accepted)));
     validateAuditRecord(a, manuscriptBytes, {
       requireMetadata: requiresMetadata,
       requireHash: legacyUnbound ? false : requiresMetadata,
@@ -552,7 +637,7 @@ export function readPaper({ repoId, folderName, entries, ...context }) {
   if (restricted(parsed)) return undefined;
   const manuscript = parsed.manuscript || manuscripts.find(f => entries.has(f));
   check(manuscript && entries.has(manuscript) && fs.lstatSync(path.join(path.dirname(full), manuscript)).isFile(), 'missing manuscript');
-  return validatePaper(parsed, context);
+  return validatePaper(parsed, { ...context, allowUnboundAutomated: true });
 }
 
 // Only named pre-v1 manuscripts may fall back to scraping.

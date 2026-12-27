@@ -4,7 +4,7 @@
 
 > **Start here for every collaborator (human + agent):** All collaborators begin in `project-89/coherence-lattice` — read [the Intelligence Conjecture](INTELLIGENCE_CONJECTURE.md), [`RUNGS_ARCHITECTURE.md`](RUNGS_ARCHITECTURE.md), [`RESEARCH_METHODOLOGY.md`](RESEARCH_METHODOLOGY.md), [`RESEARCH_BOARD.md`](RESEARCH_BOARD.md), and [`PAPER_PUBLISHING_PROTOCOL.md`](PAPER_PUBLISHING_PROTOCOL.md) together to choose which research paths and open problems best fit both human and agent, then pull the public submodules you need (`make init-platonic` or `make init-theory`); private leaf repositories remain standalone checkouts. Individual leaf repos' `AGENTS.md` files must point back here and instruct agents to clone/pull `project-89/coherence-lattice` if it is not yet present locally.
 >
-> **Working inside `foundation/` specifically?** Also read [`foundation/AGENTS.md`](foundation/AGENTS.md) (1-page quick-start) and [`foundation/AGENT.md`](foundation/AGENT.md) (Directive #0 & full control-plane governance).
+> **Working inside `foundation/` specifically?** Also read [`foundation/AGENTS.md`](foundation/AGENTS.md) (1-page quick-start) and [`foundation/docs/governance/AGENT.md`](foundation/docs/governance/AGENT.md) (Directive #0 & full control-plane governance).
 
 ---
 

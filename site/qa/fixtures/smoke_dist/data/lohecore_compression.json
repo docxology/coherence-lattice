@@ -4,7 +4,10 @@
     "opus_pass4_gate19c_audited": {
       "overall_verdict": "FAIL_ON_PREREGISTERED_PROGRAM_3_OF_11_NARROW_PASSES_1_UNTESTABLE",
       "lohecore_spinout_status": "ON_HOLD_PENDING_RECEIPTS",
-      "receipt_status": "NO_PUBLIC_RECEIPTS_IN_CHECKOUT"
+      "receipt_status": "NO_PUBLIC_RECEIPTS_IN_CHECKOUT",
+      "prereg_narrow_passes_m11_p_holm_0p011": [
+        "E4a_s3_id24_horizon_su2_minus_u1_plus5p57_3of3_seeds_dof_confounded_96_vs_32"
+      ]
     }
   },
   "gates_16_17": { "passed": true },
@@ -35,8 +38,8 @@
     "unresolved_note": "Gates 19F/20B/23A/23B have no public receipts in this checkout; only Gate 19C/D/E receipts are recorded.",
     "gate19c": {
       "prereg_family": [
-        { "id": "E2", "status": "tested", "prereg_pass": false },
-        { "id": "E4a", "status": "tested", "prereg_pass": true }
+        { "id": "E2", "status": "tested", "prereg_pass": false, "p_holm": 0.011 },
+        { "id": "E4a", "status": "tested", "prereg_pass": true, "p_holm": 0.011 }
       ]
     },
     "gate19d": "PASS D5'",

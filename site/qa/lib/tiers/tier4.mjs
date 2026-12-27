@@ -3,6 +3,15 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { decodePng, pixelDiffRatio } from '../png.mjs';
 import { archivedQuote } from '../archived_quote.mjs';
+import {
+  chronologicalAudits,
+  verdictStatus,
+  auditHashBoundToCurrent,
+  auditHashStatus,
+  reviewedAuditHash,
+  isHistoricalAudit,
+  hasBlockingAudit,
+} from '../../../scripts/paper_manifest.mjs';
 
 // ============================================================================
 // 1. Two-Stage Standing Principle Framing Linter
@@ -483,6 +492,163 @@ export const HONEST_DISCLOSURES = [
   { id: 'D12_GoC_F3', scopes: ['/mind/', '/labs/', '/llms.txt', '/llms-full.txt', '/agents.txt', '/.well-known/agent.json', '/data/glossary.json', '/data/search_index.json'], anchorRe: /F3(?:-passive-static)?\b/i, statusRe: /(?:unresolved|not\s+(?:formally\s+)?fired|hypothesis|not\s+established)/i },
 ];
 
+// Archive audit closure/history helpers shared with paper_manifest chronology
+// and blocking semantics. Explicit closure values are validated rather than
+// treated as truthy, and cleared verdicts must bind to the current reading
+// source hash when one is published.
+const ARCHIVE_CLOSED_VALUE = /^(?:closed|cleared|remediated|resolved|superseded|pass|accepted|approved|addressed|fixed)$/i;
+
+export function auditClosureState(a) {
+  if (!a || typeof a !== 'object' || !Object.hasOwn(a, 'closure')) {
+    return { present: false, valid: true, closed: false };
+  }
+  const value = a.closure;
+  if (value === true) return { present: true, valid: true, closed: true };
+  if (value === false) return { present: true, valid: true, closed: false };
+  if (typeof value === 'string' && value.trim()) {
+    const closed = ARCHIVE_CLOSED_VALUE.test(value.trim());
+    return { present: true, valid: closed, closed };
+  }
+  return { present: true, valid: false, closed: false };
+}
+
+function auditStatusLower(a) {
+  return String(a?.status || '').trim().toLowerCase();
+}
+
+function auditBlockingClass(a) {
+  const status = auditStatusLower(a);
+  const verdict = String(a?.verdict || '');
+  const vs = verdictStatus(a);
+  const hardStatus = a?.blocking === true
+    || /^(?:blocking|open|unresolved|on[-_ ]hold|held)$/.test(status);
+  const hardVerdict = /\b(?:NO[- ]?GO(?![A-Za-z])|ON\s+HOLD(?![A-Za-z])|HELD(?![A-Za-z-])|REJECT(?:ED)?\b|FAIL(?:ED)?\b|REVISE(?![A-Za-z])|NEEDS?\s+REVISION\b|REVISION\s+REQUIRED\b|BLOCKED\b|REQUEST\s+CHANGES?\b)/i.test(verdict);
+  if (hardStatus || hardVerdict) return 'blocking';
+  const conditionalText = vs.conditional
+    || status === 'conditional'
+    || /conditional|with\s+(?:minor\s+)?caveats?|P1[^.]{0,40}(?:required|open|must)|must\s+be\s+corrected|required\s+before/i.test(verdict);
+  if (vs.blocking || conditionalText) return 'conditional';
+  return vs.conditional ? 'conditional' : 'none';
+}
+
+export function archiveAuditIssues(paper) {
+  const errs = [];
+  const slug = paper?.slug || 'paper';
+  const audits = Array.isArray(paper?.archiveAudits) ? paper.archiveAudits : [];
+  const readingSha = typeof paper?.reading?.source_sha256 === 'string'
+    && /^[a-f0-9]{64}$/i.test(paper.reading.source_sha256)
+    ? paper.reading.source_sha256.toLowerCase()
+    : null;
+  for (const a of audits) {
+    const closure = auditClosureState(a);
+    if (closure.present && !closure.valid) {
+      errs.push(`${slug} archive audit closure ${JSON.stringify(a?.closure)} is not a recognized closed value`);
+    }
+    if (readingSha && a && !isHistoricalAudit(a) && auditHashStatus(a) !== 'not-recorded') {
+      const hash = reviewedAuditHash(a);
+      if (typeof hash === 'string' && /^[a-f0-9]{64}$/i.test(hash) && hash.toLowerCase() !== readingSha) {
+        errs.push(`${slug} archive audit reviewed hash does not match current reading source_sha256`);
+      }
+    }
+  }
+
+  let openBlocker = false;
+  let openConditional = false;
+  for (const a of chronologicalAudits(audits)) {
+    const status = auditStatusLower(a);
+    const closure = auditClosureState(a);
+    const vs = verdictStatus(a);
+    const blockingClass = auditBlockingClass(a);
+    if (blockingClass === 'blocking') {
+      openBlocker = true;
+      openConditional = false;
+      continue;
+    }
+    if (blockingClass === 'conditional') {
+      if (!openBlocker) openConditional = true;
+      continue;
+    }
+    const explicitClosure = closure.present && closure.valid && closure.closed;
+    const statusClosure = ARCHIVE_CLOSED_VALUE.test(status)
+      && (!readingSha || auditHashBoundToCurrent(a, readingSha));
+    const verdictClearance = vs.cleared && !vs.conditional
+      && (!readingSha || auditHashBoundToCurrent(a, readingSha));
+    if (explicitClosure || statusClosure || verdictClearance) {
+      openBlocker = false;
+      openConditional = false;
+    }
+  }
+  if (openBlocker) errs.push(`${slug} archive audit history has unresolved blocking audit after chronological ordering`);
+
+  const tiers = Array.isArray(paper?.evidence_tiers) ? paper.evidence_tiers : [];
+  const claimsMeasuredAudit = tiers.some((t) => /MEASURED\s*\(Audited\)/i.test(String(t)))
+    || /MEASURED\s*\(\s*Audited\s*\)/i.test(String(paper?.status_label || ''))
+    || /MEASURED\s*\(\s*Audited\s*\)/i.test(String(paper?.status || ''));
+  if (claimsMeasuredAudit) {
+    if (!audits.length) {
+      errs.push(`${slug} claims MEASURED/Audited but has no archive audit records`);
+    } else {
+      if (openConditional) {
+        errs.push(`${slug} claims MEASURED/Audited but archive audit history remains conditional without closure`);
+      }
+      if (readingSha && hasBlockingAudit(audits, { manuscriptSha256: readingSha })) {
+        errs.push(`${slug} claims MEASURED/Audited but a blocking archive audit is not cleared by a hash-bound audit`);
+      }
+      const hashBoundSupport = audits.some((a) => {
+        const vs = verdictStatus(a);
+        if (vs.blocking || !vs.cleared || vs.conditional) return false;
+        if (isHistoricalAudit(a) || auditHashStatus(a) === 'not-recorded') return false;
+        if (readingSha) return auditHashBoundToCurrent(a, readingSha);
+        return Boolean(reviewedAuditHash(a));
+      });
+      if (!hashBoundSupport) {
+        errs.push(`${slug} claims MEASURED/Audited without a cleared archive audit hash-bound to the current reading source`);
+      }
+    }
+  }
+  if (paper?.audit_records_support_measured === true && readingSha
+      && !audits.some((a) => auditHashBoundToCurrent(a, readingSha))) {
+    errs.push(`${slug} audit_records_support_measured=true but no archive audit is hash-bound to the current reading source`);
+  }
+  return errs;
+}
+
+// Stale-claim scan rules. Honest historical-correction wording (for example
+// Paper 07's notice that earlier public text described four internal AI panel
+// runs as "4 independent PRD/JHEP panels") must not be flagged as a live claim.
+export const STALE_CLAIM_RULES = [
+  { id: 'bkt-bypass', re: /bypassed by active 4D\/5D/i },
+  { id: 'f3-failed', re: /\bpassive test failed\b|\bfailed\s+`?F3-passive-static/i },
+  { id: 'stale-bci-count', re: /\b51 BCI\b/ },
+  { id: 'raw-peer-reviewer', re: /\bpeer_reviewer\b/ },
+  {
+    id: 'stale-jhep',
+    re: /\b4 independent PRD\/JHEP\b/i,
+    exempt(text, index, match) {
+      const before = text.slice(Math.max(0, index - 220), index);
+      const after = text.slice(index + match.length, Math.min(text.length, index + match.length + 260));
+      const priorWording = /(?:earlier|previous(?:ly)?|formerly|old|historic(?:al)?|prior)\s+(?:public\s+)?(?:text|version|wording|label|description|page|abstract|copy)[^.]{0,80}(?:described|said|called|claimed|reported|stated|used|presented)/i.test(before);
+      const correction = /\b(?:correction|corrected|retract(?:ed|ion)?|not\s+(?:journal\s+)?peer[- ]review|were\s+(?:four\s+)?internal|internal\s+(?:claude|ai|model)|no\s+panel\s+transcripts)\b/i.test(after.slice(0, 200))
+        || /\b(?:correction|corrected|retract(?:ed|ion)?|not\s+(?:journal\s+)?peer[- ]review)\b/i.test(before.slice(-120));
+      return priorWording || correction;
+    },
+  },
+];
+
+export function findStaleClaimHits(text, sourceLabel = 'text') {
+  const hits = [];
+  for (const rule of STALE_CLAIM_RULES) {
+    const flags = rule.re.flags.includes('g') ? rule.re.flags : rule.re.flags + 'g';
+    const re = new RegExp(rule.re.source, flags);
+    for (const m of text.matchAll(re)) {
+      if (rule.exempt && rule.exempt(text, m.index, m[0])) continue;
+      hits.push(`${sourceLabel}:${rule.id}`);
+      break;
+    }
+  }
+  return hits;
+}
+
 // ============================================================================
 // 3. JSON Data Schema Validators
 // ============================================================================
@@ -800,13 +966,18 @@ export function validateDataBundles(dataDir, { isSmoke = false } = {}) {
       const audited = d.mechanisms?.opus_pass4_gate19c_audited;
       const pValues = prereg.map((x) => x?.p_holm).filter((v) => typeof v === 'number');
       if (isObject(audited) && pValues.length) {
+        let matchedPValueKeys = 0;
         for (const key of Object.keys(audited)) {
-          const m = /m12_p_holm_0p(\d+)/.exec(key);
+          const m = /(?:^|_)p_holm_0p(\d+)/i.exec(key);
           if (!m) continue;
+          matchedPValueKeys++;
           const encoded = Number('0.' + m[1]);
           if (!pValues.some((v) => Math.abs(v - encoded) < 1e-9)) {
             errs.push(`mechanisms.opus_pass4_gate19c_audited.${key} p_holm label does not match gate19c.prereg_family p_holm`);
           }
+        }
+        if (matchedPValueKeys === 0) {
+          errs.push('mechanisms.opus_pass4_gate19c_audited missing p_holm label key (expected e.g. prereg_narrow_passes_m11_p_holm_0p011)');
         }
       }
     }
@@ -1138,24 +1309,7 @@ export function validateDataBundles(dataDir, { isSmoke = false } = {}) {
       if (p.audit_records_support_measured === true && audits.some((a) => a?.hash_status === 'not-recorded' || !a?.reviewed_manuscript_sha256)) {
         paperErrs.push(`${p.slug} audit_records_support_measured=true but an archive audit lacks a recorded reviewed hash`);
       }
-      if (audits.length) {
-        const latest = audits[audits.length - 1];
-        const latestStatus = String(latest?.status || '').toLowerCase();
-        const latestVerdict = String(latest?.verdict || '');
-        const closed = Boolean(latest?.closure)
-          || /^(?:closed|cleared|remediated|resolved|superseded|pass|accepted|approved)$/.test(latestStatus);
-        const blocking = !closed && (
-          latestStatus === 'blocking' || latestStatus === 'conditional' || latestStatus === 'open'
-          || latest?.blocking === true
-          || /NO[- ]?GO|REVISE|ON\s+HOLD|HELD|\bFAIL(?:ED)?\b|\bCONDITIONAL\b|WITH CAVEATS|must be corrected|required before/i.test(latestVerdict)
-        );
-        const claimsMeasuredAudit = (p.evidence_tiers || []).some((t) => /MEASURED\s*\(Audited\)/i.test(String(t)))
-          || /MEASURED\s*\(\s*Audited\s*\)/i.test(String(p.status_label || ''))
-          || /MEASURED\s*\(\s*Audited\s*\)/i.test(String(p.status || ''));
-        if (claimsMeasuredAudit && blocking) {
-          paperErrs.push(`${p.slug} claims MEASURED/Audited but latest archive audit is blocking/conditional without closure`);
-        }
-      }
+      paperErrs.push(...archiveAuditIssues(p));
     }
     add('schema-papers_catalog.json', paperErrs.length === 0,
       paperErrs.length === 0 ? `Valid (${papers.length} papers)` : paperErrs.slice(0, 6).join('; '));
@@ -1877,21 +2031,12 @@ export async function runTier4({ site, server, page, options }) {
       };
       walkLabs(labDir);
     }
-    const stalePatterns = [
-      ['bkt-bypass', /bypassed by active 4D\/5D/i],
-      ['f3-failed', /\bpassive test failed\b|\bfailed\s+`?F3-passive-static/i],
-      ['stale-bci-count', /\b51 BCI\b/],
-      ['raw-peer-reviewer', /\bpeer_reviewer\b/],
-      ['stale-jhep', /\b4 independent PRD\/JHEP\b/i],
-    ];
     const staleHits = [];
     for (const rel of staleSources) {
       const fp = path.join(site.rootDir, rel);
       if (!fs.existsSync(fp)) continue;
       const text = fs.readFileSync(fp, 'utf8');
-      for (const [id, re] of stalePatterns) {
-        if (re.test(text)) staleHits.push(`${rel}:${id}`);
-      }
+      staleHits.push(...findStaleClaimHits(text, rel));
     }
     addCheck(
       '/data/',

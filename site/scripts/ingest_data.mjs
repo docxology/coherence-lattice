@@ -43,6 +43,24 @@ const REPO_GOC = fs.existsSync(path.join(MOTHER_ROOT, 'geometry-of-consciousness
   : path.join(COHERENCE_ROOT, 'papers', 'standalone', 'geometry-of-consciousness');
 const REPO_LOHECORE = path.join(MOTHER_ROOT, 'lohecore');
 
+// Public GitHub visibility (anonymous probes, 2026-12-25): private repositories must not render GitHub links.
+const REPO_VISIBILITY = {
+  foundation: 'public',
+  'platonic-manifolds': 'public',
+  'coherence-llm': 'public',
+  'llama-cpp-fold': 'public',
+  'living-mind': 'private',
+  'coherence-core': 'private',
+  'developmental-organism': 'private',
+  'coherence-compression': 'private',
+  'geometry-of-consciousness': 'private',
+  lohecore: 'private',
+};
+function repoVisibility(repoId) {
+  const visibility = REPO_VISIBILITY[repoId] || 'private';
+  return { visibility, github_public: visibility === 'public' };
+}
+
 // Legacy fallback worktrees (only used if canonical mother-repo foundation submodule is absent)
 const REPO_WT_LEAN = REPO_FOUNDATION;
 const REPO_FF_LEAN = path.join(WORKSPACE_ROOT, 'foundation-frontier');
@@ -2590,6 +2608,7 @@ function discoverSubmodulePapers(lean, previous = null) {
       : `https://github.com/${repo}`;
     const pdfRel = pdfFile ? (subpath ? `${subpath}/${pdfFile}` : pdfFile) : null;
     const theme = inferPaperTheme(repoId, folderName, title);
+    const { visibility, github_public: githubPublic } = repoVisibility(repoId);
 
     discovered.push({
       slug,
@@ -2597,7 +2616,9 @@ function discoverSubmodulePapers(lean, previous = null) {
       repo,
       repo_id: repoId,
       subpath,
-      github_url: githubUrl,
+      github_url: githubPublic ? githubUrl : null,
+      visibility,
+      github_public: githubPublic,
       revision,
       pdf_rel: pdfRel,
       evidence_tiers: optionalManifest?.evidence_tiers || (
@@ -2920,7 +2941,7 @@ function buildEcosystemBundle(lean, discoveredPapers = { count: 0, by_repo: {}, 
       id: 'lohecore',
       name: 'project-89/lohecore',
       ...(lohePinned ? { submodule_path: 'lohecore', make_target: 'make init-lohecore' } : {}),
-      status: lohePinned && lohe.present ? 'pinned' : 'on-hold',
+      status: lohePinned && lohe.present ? 'pinned' : 'pending-receipts',
       sha: loheState.sha,
       full_sha: loheState.full_sha,
       branch: loheState.branch,
@@ -2928,11 +2949,11 @@ function buildEcosystemBundle(lean, discoveredPapers = { count: 0, by_repo: {}, 
       github: 'https://github.com/project-89/lohecore',
       audience: 'Frontier Geometric Architecture & Triton/PyTorch Builders',
       license_layer: 'Layer 2 Anti-Enclosure (AGPL-3.0-only + Commercial Dual License)',
-      summary: 'ON_HOLD_PENDING_RECEIPTS (Gates 19F/20B/23A/23B unresolved with no public receipts in this checkout; no hold is claimed as verified). Gate 19C failed 3/11 narrow passes. Native S^{D/2-1} × SU(2)^K product-fiber architecture preserved openly as a transparent archive.',
+      summary: 'PENDING PUBLIC RECEIPTS (unresolved; Gates 19F/20B/23A/23B have no public receipts in this checkout — not a verified hold). Gate 19C failed 3/11 narrow passes. Native S^{D/2-1} × SU(2)^K product-fiber architecture preserved openly as a transparent archive.',
       portal_href: '/lohecore/05-lohecore-architecture.html',
       portal_label: 'Inspect Honest Gate Ledger →',
     },
-  ];
+  ].map((repo) => ({ ...repo, ...repoVisibility(repo.id) }));
 
   // Identify top newly-unified / high-density Lean modules
   const topModules = [...lean.modules]
@@ -2942,6 +2963,27 @@ function buildEcosystemBundle(lean, discoveredPapers = { count: 0, by_repo: {}, 
     .map((m) => ({ id: m.id, path: m.path, rung_group: m.rung_group, node_count: m.node_count }));
 
   const applyProgramMapOverrides = (rows) => rows.map((row) => {
+    if (row.id === 'pm-2' || /Acoustic Oscillator Synthesis/i.test(row.title || '')) {
+      return {
+        ...row,
+        tier_tags: ['PROVEN', 'PRELIMINARY'],
+        evidence_tier: '`PROVEN (Lean 4)` + `PRELIMINARY / EXPLORATORY` (archived AI-assisted conditional model audits; reviewed hash not recorded; not `MEASURED (Audited)`)',
+      };
+    }
+    if (row.id === 'pm-24' || /Zero-NN coupled-oscillator unification/i.test(row.title || '')) {
+      return {
+        ...row,
+        tier_tags: ['PROVEN', 'PRELIMINARY'],
+        evidence_tier: '`PROVEN (Lean 4)` + `PRELIMINARY / EXPLORATORY` empirical blocks (author-commissioned AI audits — Opus/Fable; not human peer review; `MEASURED (Audited)` not established)',
+      };
+    }
+    if (row.id === 'pm-25' || /Pure 2D .*molecular fields/i.test(row.title || '')) {
+      return {
+        ...row,
+        tier_tags: ['PROVEN', 'PRELIMINARY'],
+        evidence_tier: '`PROVEN (Lean 4)` + `PRELIMINARY / EXPLORATORY` (Paper 02 findings report v3.1.1; R3D v3.2 not in Paper 2 draft; E7c baseline caveat; AI-assisted model audits, reviewed hash not recorded — not `MEASURED (Audited)`)',
+      };
+    }
     if (row.id === 'pm-23' || /platonic_rotation|constructive orthogonal rotation/i.test(`${row.title || ''} ${row.artifact || ''}`)) {
       return {
         ...row,
@@ -2953,20 +2995,24 @@ function buildEcosystemBundle(lean, discoveredPapers = { count: 0, by_repo: {}, 
     if (row.id === 'pm-28' || /paired dynamical anatomy/i.test(row.title || '')) {
       return {
         ...row,
+        tier_tags: ['PRELIMINARY'],
+        evidence_tier: '`PRELIMINARY / EXPLORATORY` (automated internal model audit only; reviewed hash not recorded; not MEASURED (Audited))',
         summary: 'Paired dynamical anatomy (kick + mean-bias fold) — Gates 2, 7 (AUC 0.75–0.90, 2.3–18.5× over zero-ablation); automated internal model audit only',
       };
     }
     if (row.id === 'pm-29' || /M7\+M8/i.test(row.title || '')) {
       return {
         ...row,
-        tier_tags: ['MEASURED'],
+        tier_tags: ['PRELIMINARY'],
+        evidence_tier: '`PRELIMINARY / EXPLORATORY` (historical model-audit label; reviewed hash not recorded; corrected M7/M8 caveats below)',
         summary: 'M7+M8 streaming virtual memory and Semantic IVF — corrected: M5 nominal 2.43 bits stores 3.29 (3.47 with norms; 85% nominal savings not bit-true; uniform 4-bit −0.0327 nat better than every CLR config); M6 v12 checkpoint INVALID (knowledge corruption); M7 44.58–44.73 t/s at 131k/524k, 18.55 t/s at 1M with 15.49–44.58 variance, RSS 13.19–13.26 GB; needle 9/9 vs 9/9 stock (retrieval-only; pre-refactor 6/9 was mislabelled); M8 Gemma 4 26B 16K k=8 committed Gate 16B 50/50 strict-1N and 65% SDEC probe vs exact_full_kv 90% baseline (archival 43.3× hot-VRAM and Quest/IR-box 0% have no committed receipt), Llama WT ΔNLL 0.10121, Qwen3-30B k16 missing/unverified.',
       };
     }
     if (row.id === 'pm-30' || /portable memory/i.test(row.title || '')) {
       return {
         ...row,
-        tier_tags: ['MEASURED'],
+        tier_tags: ['PRELIMINARY'],
+        evidence_tier: '`PRELIMINARY / EXPLORATORY` (historical model-audit label; reviewed hash not recorded; Test 1 only: 198/200 = 99.0% at D=128; Test 2 confirmed negative; post-hoc 100% mid_hidden whitening only: whitened_sqrt D=109/256 and whitened_full D=256)',
         title: 'Cross-model & cross-tokenizer Platonic portable memory (Qwen3-8B ↔ DeepSeek-R1-Distill-Llama-8B, DeepSeek MLA)',
         principle: 'Cross-model & cross-tokenizer Platonic portable memory (`Qwen3-8B ↔ DeepSeek-R1-Distill-Llama-8B`, DeepSeek MLA)',
         summary: 'Gate 18 cross-tokenizer portable memory (Qwen3-8B ↔ DeepSeek-R1-Distill-Llama-8B) — Test 1 held-out chunk-ID sweep 198/200 (99.0%) Top-1 at pre-specified D=128; post-hoc 100% only in mid_hidden whitened_sqrt (D=109/256) and whitened_full (D=256), not m8_ir_key or unwhitened; Test 2 E2E 16k lazy-JIT prefill was negative (0/30 S1N or tie; the 198/200 headline is Test-1-only); Part B Base→Chat MLA transfer 20/20.',
@@ -2978,6 +3024,14 @@ function buildEcosystemBundle(lean, discoveredPapers = { count: 0, by_repo: {}, 
         tier_tags: ['HYPOTHESIS'],
         summary: 'Knife-edge lossy-KV — unresolved 26-sample limited negative, not a verified falsification; internal review alleges a defective pipeline and private receipts are unavailable; Gates 16B/17B report OOD Code/ARC regression (limited scope).',
         artifact: '`papers/knife_edge/` (unresolved 26-sample limited negative; private receipts unavailable), `Gates 16B, 17B` (limited OOD regression)',
+      };
+    }
+    if (row.id === 'pm-33' || /Geometry of Consciousness v0|GoCMeasurementInvarianceAndPoiseLaws/i.test(row.title || '')) {
+      return {
+        ...row,
+        tier_tags: ['PROVEN', 'PRELIMINARY', 'HYPOTHESIS'],
+        evidence_tier: '`PROVEN (Lean 4)` + `PRELIMINARY / EXPLORATORY` + `HYPOTHESIS` (historical row; no public portal audit record exists for GoC; F3-passive-static remains unresolved/not formally fired; protocols-v0.9 synthetic calibration only)',
+        summary: 'GoCMeasurementInvarianceAndPoiseLaws.lean (27 theorems, Opus 5.5 scope-polished, Foundation/main @ 9106e0eb4); geometry-of-consciousness/ (v0.6.0+ @ 1947016, protocols-v0.9 synthetic calibration): F3-passive-static remains unresolved and not formally fired; blind pilots include ds005620 port-null/F3-diagnostic, ANPHY-Sleep N=12 curvature rescission only (not a positive F3 detection), PRIOS inconclusive, and NHD-REM cached single-seed discovery; no hash-bound public portal audit record exists.',
       };
     }
     if (row.id === 'pm-34' || /Standalone .*LoheCore|Gate 23A/i.test(row.title || '')) {
@@ -2992,6 +3046,22 @@ function buildEcosystemBundle(lean, discoveredPapers = { count: 0, by_repo: {}, 
         ...row,
         tier_tags: ['PROVEN', 'PRELIMINARY'],
         summary: 'FoldCore Unified Cold-Index Coherence Capital + non-Abelian SO(d) gauge fold — Lean Modules 22–24 proven; reported Gate 23B v2 receipts are not publicly verified in this checkout and Gate 23B remains unresolved/pending public receipts.',
+      };
+    }
+    const rawTags = Array.isArray(row.tier_tags) ? row.tier_tags : [];
+    const rawTier = String(row.evidence_tier || '');
+    if (rawTags.includes('MEASURED') || /\bMEASURED\b/.test(rawTier)) {
+      const tags = [...new Set([
+        ...rawTags.filter(tag => tag !== 'MEASURED'),
+        ...extractCanonicalTierTags(rawTier).filter(tag => tag !== 'MEASURED'),
+      ])];
+      if (!tags.includes('PRELIMINARY')) tags.push('PRELIMINARY');
+      const correctedTier = rawTier.replace(/\bMEASURED\b/g, 'PRELIMINARY / EXPLORATORY');
+      return {
+        ...row,
+        tier_tags: tags,
+        evidence_tier: correctedTier
+          + (/\bnot\s+`?MEASURED/i.test(correctedTier) ? '' : ' (historical model-audit label; reviewed hash not recorded; not MEASURED (Audited))'),
       };
     }
     return row;
@@ -3030,7 +3100,7 @@ function buildEcosystemBundle(lean, discoveredPapers = { count: 0, by_repo: {}, 
     program_map: applyProgramMapOverrides(parseProgramMapRows(path.join(MOTHER_ROOT, 'PROGRAM_MAP.md'))),
     open_problems: parseOpenProblems(path.join(REPO_FOUNDATION, 'OPEN_PROBLEMS.md')),
     data_scope: {
-      program_map: 'Historical summaries from source commits; corrected rows pm-23 (Paper 00 reported 99.3% unresolved), pm-29 (M5–M8 corrected; 43.3x/Quest 0% unreceipted; Qwen3-30B k16 missing), pm-30 (Gate 18 model identity Qwen3-8B ↔ DeepSeek-R1-Distill-Llama-8B; Test 1 only / Test 2 negative), pm-32 (knife-edge unresolved limited negative), pm-34/35 (Gate 19/23B pending public receipts) are explicitly scoped.',
+      program_map: 'Historical summaries from source commits; corrected rows pm-2/pm-24/pm-25 (AI-assisted model-audit history only; reviewed hash not recorded; PRELIMINARY / EXPLORATORY, not MEASURED (Audited)), pm-23 (Paper 00 reported 99.3% unresolved), pm-29 (PRELIMINARY / EXPLORATORY; M5–M8 corrected; 43.3x/Quest 0% unreceipted; Qwen3-30B k16 missing), pm-30 (PRELIMINARY / EXPLORATORY; Gate 18 model identity Qwen3-8B ↔ DeepSeek-R1-Distill-Llama-8B; Test 1 only / Test 2 negative), pm-32 (knife-edge unresolved limited negative), pm-33 (GoC F3-passive-static unresolved/not formally fired; protocols-v0.9 synthetic calibration only; no public portal audit record), pm-34/35 (Gate 19/23B pending public receipts), and lohecore pending-receipts/unresolved (not a verified hold) are explicitly scoped.',
       conditional_imports: lean.meta.conditional_imports || null,
       current_foundation: `${lean.meta.node_count} registered nodes / ${lean.meta.proven} proven / ${lean.meta.assumed} assumed / ${lean.meta.sorry} sorry in ${lean.meta.file_count} files.`,
     },

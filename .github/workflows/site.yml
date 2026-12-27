@@ -46,9 +46,25 @@ jobs:
         working-directory: site
         run: npm ci
 
+      - name: Require committed snapshots to match pins before sync rewrites
+        working-directory: site
+        run: npm run check:sync -- --strict
+
       - name: Auto-sync live submodule data when checked out
         working-directory: site
         run: npm run sync:auto
+
+      - name: Fail if sync:auto rewrote committed snapshots
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! git diff --exit-code -I '"synced_at"' -- \
+            site/src/data/lean_foundation.json \
+            site/src/data/ecosystem_sync.json \
+            site/src/data/papers_discovered.json; then
+            echo "sync:auto changed committed snapshots; commit the refreshed site/src/data files." >&2
+            exit 1
+          fi
 
       - name: Build static portal into site/dist
         working-directory: site
@@ -57,10 +73,6 @@ jobs:
       - name: Run unit, Lean integrity, paper manifest, and equation tests
         working-directory: site
         run: npm test
-
-      - name: Require committed snapshots to match pins
-        working-directory: site
-        run: npm run check:sync -- --strict
 
       - name: Upload built portal artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

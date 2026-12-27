@@ -8,7 +8,7 @@
   "repo": "project-89/platonic-manifolds",
   "repo_path": "platonic-manifolds/papers/04_coherence_capital_gauge_atlas/",
   "status_class": "proven",
-  "status_label": "PROVEN (Lean 4) · AI-AUDITED EMPIRICAL BENCHMARKS (NOT HUMAN PEER REVIEW)",
+  "status_label": "PROVEN (Lean 4) · AI-ASSISTED MODEL AUDITS (NOT HUMAN PEER REVIEW; REVIEWED HASH NOT RECORDED) · PRELIMINARY / EXPLORATORY",
   "title": "Coherence Capital, Procrustes Gauge & 50K Fiber-Bundle LM",
   "subtitle": "Scale-invariant C_p = I_φ · PR^p unification, analytical O(d) gauge transport, 50,257-token WikiText-103 Fiber-Bundle Gibbs hybrids, and compositional algebra closure",
   "plain_hook": "Uniting scale-invariant Coherence Capital with non-commuting word-order rotations to build a full 50,257-word pure-physics language atlas.",

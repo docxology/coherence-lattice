@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { applyPaperMetadata, flagshipTotals, isHeld, paperCredits, publicSafeManifest, readPaper, texTitle, validatePaper } from './paper_manifest.mjs';
+import { applyPaperMetadata, auditClassification, flagshipTotals, hasBlockingAudit, isHeld,
+  isHumanJournalApproval, paperCredits, publicSafeManifest, readPaper, supportsMeasuredAudit, texTitle,
+  validateDisplayableAudit, validatePaper } from './paper_manifest.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-v1-'));
 const repo = 'project-89/platonic-manifolds';
@@ -257,4 +259,119 @@ test('accepted and published require a hash-bound human or journal approval', ()
       humanAudit({ round: 'R2', date: '2026-12-02', reviewer: 'Editor', verdict: 'REVISE' }),
     ],
   }, ctx), /blocks accepted status/);
+});
+
+test('invalid dates are rejected and undated or malformed records cannot clear dated blockers', () => {
+  for (const date of ['2026-12-99', '2026-13-01', '2026-02-30', '2026-2-3', 'not-a-date']) {
+    assert.throws(() => validatePaper({
+      ...manifest, ...preliminary, audits: [humanAudit({ date })],
+    }, ctx), /invalid audit date/, date);
+  }
+  assert.doesNotThrow(() => validatePaper({
+    ...manifest, ...preliminary, audits: [humanAudit({ date: '2026-12' })],
+  }, ctx));
+  const accept = humanAudit({ round: 'R1', date: '2026-12-01', verdict: 'ACCEPT' });
+  const undatedNoGo = { ...humanAudit({ round: 'R2', verdict: 'NO-GO — unresolved blocker' }), date: undefined };
+  assert.equal(hasBlockingAudit([accept, undatedNoGo], { manuscriptSha256: currentSha }), true);
+  const datedNoGo = humanAudit({ round: 'R1', date: '2026-12-01', verdict: 'NO-GO' });
+  const undatedPass = { ...humanAudit({ round: 'R2', date: '2026-12-02', verdict: 'ACCEPT' }), date: undefined };
+  assert.equal(hasBlockingAudit([datedNoGo, undatedPass], { manuscriptSha256: currentSha }), true);
+  const malformedPass = humanAudit({ round: 'R2', date: '2026-12-99', verdict: 'ACCEPT' });
+  assert.equal(hasBlockingAudit([datedNoGo, malformedPass], { manuscriptSha256: currentSha }), true);
+  assert.equal(hasBlockingAudit([
+    datedNoGo,
+    humanAudit({ round: 'R2', date: '2026-12-02', verdict: 'ACCEPT' }),
+  ], { manuscriptSha256: currentSha }), false);
+});
+
+test('blocking, conditional and negated verdicts never clear or approve', () => {
+  for (const verdict of [
+    'NEEDS REVISION (1 P0 / 6 P1)',
+    'REVISION REQUIRED',
+    'BLOCKED — open blockers',
+    'HOLD — awaiting fix',
+    'REQUEST CHANGES',
+    'NOT APPROVED',
+    'NO PASS — open items',
+    'NOT CLOSED — issues remain',
+  ]) {
+    assert.equal(hasBlockingAudit([humanAudit({ verdict })], { manuscriptSha256: currentSha }), true, verdict);
+    assert.equal(isHumanJournalApproval(humanAudit({ verdict }), null, { manuscriptSha256: currentSha }), false, verdict);
+    assert.equal(supportsMeasuredAudit(automatedAudit({ verdict }), null, { manuscriptSha256: currentSha }), false, verdict);
+  }
+  for (const verdict of [
+    'PASS — 3 P1 fixes required before external citation',
+    'PASS — open P1 items remain',
+    'PASS — must fix before release',
+    'PASS — required before external citation',
+  ]) {
+    assert.equal(supportsMeasuredAudit(automatedAudit({ verdict }), null, { manuscriptSha256: currentSha }), false, verdict);
+    assert.throws(() => validatePaper({
+      ...manifest, audits: [automatedAudit({ verdict })],
+    }, ctx), /unresolved|MEASURED/, verdict);
+  }
+});
+
+test('negated review kinds and independence never count as human approval or measured support', () => {
+  for (const kind of [
+    'not a human peer review',
+    'no human review',
+    'without human peer review',
+    'human peer review (NOT INDEPENDENTLY PEER REVIEWED)',
+  ]) {
+    const audit = humanAudit({ kind, independence: 'independent' });
+    assert.equal(auditClassification(audit).negatedReview, true, kind);
+    assert.equal(isHumanJournalApproval(audit, null, { manuscriptSha256: currentSha }), false, kind);
+    assert.equal(supportsMeasuredAudit(audit, null, { manuscriptSha256: currentSha }), false, kind);
+    assert.throws(() => validatePaper({
+      ...manifest, ...preliminary, status: 'published', audits: [audit],
+    }, ctx), /human\/journal approval/, kind);
+  }
+  const negatedIndependence = humanAudit({ independence: 'NOT INDEPENDENTLY PEER REVIEWED' });
+  assert.throws(() => validatePaper({
+    ...manifest, ...preliminary, status: 'published', audits: [negatedIndependence],
+  }, ctx), /human\/journal approval/);
+});
+
+test('every automated audit requires metadata even at preliminary status', () => {
+  assert.throws(() => validatePaper({
+    ...manifest,
+    ...preliminary,
+    audits: [{ round: 'R1', reviewer: 'Claude Opus 5.5', verdict: 'PASS', path: 'review.md' }],
+  }, ctx), /kind is required/);
+});
+
+test('displayable audits require explicit hash_status and reviewed_artifact', () => {
+  const recorded = { ...automatedAudit(), hash_status: 'recorded', reviewed_artifact: 'MANUSCRIPT.md' };
+  assert.doesNotThrow(() => validateDisplayableAudit(recorded));
+  assert.throws(() => validateDisplayableAudit({ ...recorded, reviewed_artifact: undefined }), /reviewed_artifact/);
+  const omitted = { ...recorded };
+  delete omitted.hash_status;
+  assert.throws(() => validateDisplayableAudit(omitted), /hash_status/);
+  const notRecorded = {
+    ...automatedAudit({ reviewed_manuscript_sha256: undefined }),
+    hash_status: 'not-recorded',
+    reviewed_artifact: 'MANUSCRIPT.md',
+  };
+  assert.doesNotThrow(() => validateDisplayableAudit(notRecorded));
+  assert.throws(() => validateDisplayableAudit({ ...notRecorded, reviewed_artifact: undefined }), /reviewed_artifact/);
+  assert.throws(() => validateDisplayableAudit({
+    ...recorded, reviewed_manuscript_sha256: undefined,
+  }), /reviewed_manuscript_sha256/);
+});
+
+test('Paper 11 editorial AI role aliases normalize to internal assistance labels', () => {
+  const safe = publicSafeManifest({
+    contributors: [{
+      name: 'Codex GPT-6.3 Astra',
+      roles: [
+        'automated_review_assistance (NOT independent peer review)',
+        'internal_verification (NOT independent peer review)',
+      ],
+    }],
+  });
+  assert.deepEqual(safe.contributors[0].roles, [
+    'internal AI review assistance (NOT independent peer review)',
+    'internal AI verification assistance (NOT independent peer review)',
+  ]);
 });

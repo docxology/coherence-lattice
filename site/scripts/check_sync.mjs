@@ -10,6 +10,8 @@
  *   1. Live checked-out submodule HEADs (when present locally)
  *   2. Mother-repo pinned gitlinks (`git ls-tree HEAD <submodule>`)
  *
+ * In strict mode the snapshots are read from the committed `HEAD` blobs so a
+ * prior `sync:auto` rewrite cannot mask a stale committed snapshot.
  * Exits 0 by default (warning-only for CI/local visibility).
  * Pass `--strict` to exit 1 whenever any tracked snapshot is out of sync.
  */
@@ -66,7 +68,12 @@ function readEditionRecords() {
 
 function gitOutput(args, cwd = REPO_ROOT) {
   try {
-    return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return execFileSync('git', args, {
+      cwd,
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
   } catch {
     return null;
   }
@@ -96,18 +103,36 @@ function pad(str, width) {
   return s.length >= width ? s : s + ' '.repeat(width - s.length);
 }
 
-const leanPath = path.join(DATA_DIR, 'lean_foundation.json');
-const ecoPath = path.join(DATA_DIR, 'ecosystem_sync.json');
-const papersPath = path.join(DATA_DIR, 'papers_discovered.json');
-
-if (!fs.existsSync(leanPath) || !fs.existsSync(ecoPath) || !fs.existsSync(papersPath)) {
-  console.error('[check:sync] Missing site/src/data snapshot (lean_foundation.json, ecosystem_sync.json, or papers_discovered.json) — run `make site-all`.');
-  process.exit(strict ? 1 : 0);
+const snapshotMeta = [];
+function readSnapshot(name) {
+  const rel = `site/src/data/${name}`;
+  const abs = path.join(SITE_DIR, 'src', 'data', name);
+  if (strict) {
+    const committed = gitOutput(['show', `HEAD:${rel}`]);
+    if (committed !== null) {
+      snapshotMeta.push(`${name}@HEAD`);
+      return JSON.parse(committed);
+    }
+    console.error(`[check:sync] WARNING: HEAD blob unavailable for ${rel}; falling back to working tree.`);
+  }
+  if (!fs.existsSync(abs)) {
+    throw new Error(`Missing ${rel} — run \`make site-all\`.`);
+  }
+  snapshotMeta.push(`${name}@worktree`);
+  return JSON.parse(fs.readFileSync(abs, 'utf8'));
 }
 
-const lean = JSON.parse(fs.readFileSync(leanPath, 'utf8'));
-const eco = JSON.parse(fs.readFileSync(ecoPath, 'utf8'));
-const papers = JSON.parse(fs.readFileSync(papersPath, 'utf8'));
+let lean;
+let eco;
+let papers;
+try {
+  lean = readSnapshot('lean_foundation.json');
+  eco = readSnapshot('ecosystem_sync.json');
+  papers = readSnapshot('papers_discovered.json');
+} catch (err) {
+  console.error(`[check:sync] ${err.message}`);
+  process.exit(strict ? 1 : 0);
+}
 const pins = getPinnedGitlinks();
 if (strict && !pins.size) throw new Error('Cannot verify pins without mother-repository gitlinks');
 
@@ -131,6 +156,7 @@ if (eco.papers_discovered_count !== paperRows.length) {
   paperDrift.push(`ecosystem_sync count ${eco.papers_discovered_count} != papers[] ${paperRows.length}`);
 }
 const discoveredByRepo = {};
+const seenEditionKeys = new Set();
 for (const paper of paperRows) {
   discoveredByRepo[paper.repo_id] = (discoveredByRepo[paper.repo_id] || 0) + 1;
   if (!fullSha.test(String(paper.revision || ''))) {
@@ -140,13 +166,9 @@ for (const paper of paperRows) {
   if (urlRevision && urlRevision !== paper.revision) {
     paperDrift.push(`${paper.slug}: github_url revision ${shortSha(urlRevision)} != revision ${shortSha(paper.revision)}`);
   }
-  if (paper.source_revision !== undefined) {
-    if (!fullSha.test(String(paper.source_revision || ''))) {
-      paperDrift.push(`${paper.slug}: invalid source_revision ${paper.source_revision ?? '(missing)'}`);
-    } else if (paper.source_revision !== paper.revision) {
-      paperDrift.push(`${paper.slug}: source_revision ${shortSha(paper.source_revision)} != revision ${shortSha(paper.revision)}`);
-    }
-  }
+
+  let expectedSourceRevision = fullSha.test(String(paper.revision || '')) ? paper.revision : null;
+  let pinSha = null;
   const repo = ecoById.get(paper.repo_id);
   if (!repo) {
     paperDrift.push(`${paper.slug}: unknown repo ${paper.repo_id}`);
@@ -155,19 +177,41 @@ for (const paper of paperRows) {
     if (repoSha && !shaMatches(paper.revision, repoSha)) {
       paperDrift.push(`${paper.slug}: revision ${shortSha(paper.revision)} != ${shortSha(repoSha)}`);
     }
+    if (fullSha.test(String(repo.full_sha || ''))) expectedSourceRevision = repo.full_sha;
     const subPath = String(repo.submodule_path || paper.repo_id || '').replace(/\/+$/, '');
-    const pinSha = pins.get(subPath);
-    if (pinSha && !shaMatches(paper.revision, pinSha)) {
-      paperDrift.push(`${paper.slug}: revision ${shortSha(paper.revision)} != pin ${shortSha(pinSha)}`);
+    pinSha = pins.get(subPath) || null;
+    if (pinSha) {
+      expectedSourceRevision = pinSha;
+      if (!shaMatches(paper.revision, pinSha)) {
+        paperDrift.push(`${paper.slug}: revision ${shortSha(paper.revision)} != pin ${shortSha(pinSha)}`);
+      }
     }
   }
+  if (paper.source_revision !== undefined) {
+    if (!fullSha.test(String(paper.source_revision || ''))) {
+      paperDrift.push(`${paper.slug}: invalid source_revision ${paper.source_revision ?? '(missing)'}`);
+    } else if (expectedSourceRevision && paper.source_revision !== expectedSourceRevision) {
+      paperDrift.push(`${paper.slug}: source_revision ${shortSha(paper.source_revision)} != expected source ${shortSha(expectedSourceRevision)}`);
+    } else if (!expectedSourceRevision && paper.source_revision !== paper.revision) {
+      paperDrift.push(`${paper.slug}: source_revision ${shortSha(paper.source_revision)} != revision ${shortSha(paper.revision)}`);
+    }
+  }
+
   const editionKey = `${paper.repo}/${paper.subpath || ''}`;
   const edition = editionBySource.get(editionKey);
   if (!edition) {
     paperDrift.push(`${paper.slug}: missing edition (${editionKey})`);
   } else {
+    seenEditionKeys.add(editionKey);
     if (!fullSha.test(String(edition.revision || ''))) {
       paperDrift.push(`${paper.slug}: invalid edition revision ${edition.revision ?? '(missing)'}`);
+    }
+    if (edition.edition_revision !== undefined) {
+      if (!fullSha.test(String(edition.edition_revision || ''))) {
+        paperDrift.push(`${paper.slug}: invalid edition.edition_revision ${edition.edition_revision ?? '(missing)'}`);
+      } else if (edition.edition_revision !== edition.revision) {
+        paperDrift.push(`${paper.slug}: edition has conflicting revision/edition_revision`);
+      }
     }
     if (paper.edition_revision !== undefined) {
       if (!fullSha.test(String(paper.edition_revision || ''))) {
@@ -176,13 +220,31 @@ for (const paper of paperRows) {
         paperDrift.push(`${paper.slug}: edition_revision ${shortSha(paper.edition_revision)} != edition ${shortSha(edition.revision)}`);
       }
     }
-    if (edition.edition_revision !== undefined && edition.edition_revision !== edition.revision) {
-      paperDrift.push(`${paper.slug}: edition has conflicting revision/edition_revision`);
+    if (pinSha && fullSha.test(String(edition.revision || '')) && !shaMatches(edition.revision, pinSha)) {
+      paperDrift.push(`${paper.slug}: edition revision ${shortSha(edition.revision)} != pinned source ${shortSha(pinSha)}`);
     }
-    if (edition.source_revision !== undefined && edition.source_revision !== paper.revision) {
-      paperDrift.push(`${paper.slug}: edition source_revision ${shortSha(edition.source_revision)} != paper ${shortSha(paper.revision)}`);
+    if (edition.source_revision !== undefined) {
+      if (!fullSha.test(String(edition.source_revision || ''))) {
+        paperDrift.push(`${paper.slug}: invalid edition.source_revision ${edition.source_revision ?? '(missing)'}`);
+      } else if (expectedSourceRevision && edition.source_revision !== expectedSourceRevision) {
+        paperDrift.push(`${paper.slug}: edition source_revision ${shortSha(edition.source_revision)} != expected source ${shortSha(expectedSourceRevision)}`);
+      } else if (!expectedSourceRevision && edition.source_revision !== paper.revision) {
+        paperDrift.push(`${paper.slug}: edition source_revision ${shortSha(edition.source_revision)} != paper ${shortSha(paper.revision)}`);
+      }
+    }
+    if (edition.archive_revision !== undefined && !fullSha.test(String(edition.archive_revision || ''))) {
+      paperDrift.push(`${paper.slug}: invalid edition.archive_revision ${edition.archive_revision ?? '(missing)'}`);
+    }
+    const archiveVersion = edition.archive?.version;
+    if (typeof archiveVersion === 'string' && /^[0-9a-f]{7,40}$/i.test(archiveVersion.trim())) {
+      if (!shaMatches(archiveVersion.trim(), edition.revision)) {
+        paperDrift.push(`${paper.slug}: edition archive.version ${archiveVersion} != edition revision ${shortSha(edition.revision)}`);
+      }
     }
   }
+}
+for (const key of editionBySource.keys()) {
+  if (!seenEditionKeys.has(key)) paperDrift.push(`orphan edition without discovered paper: ${key}`);
 }
 if (!sameCounts(papers.by_repo, discoveredByRepo)) {
   paperDrift.push(`papers.by_repo mismatch (${JSON.stringify(papers.by_repo || {})} != ${JSON.stringify(discoveredByRepo)})`);
@@ -238,6 +300,7 @@ for (const subPath of trackedSubmodules) {
 }
 
 console.log('\nCoherence Lattice — Submodule & Portal Data Sync Check');
+console.log(`  Snapshot source: ${strict ? 'committed HEAD blobs' : 'working tree'} (${snapshotMeta.join(', ')})`);
 console.log(`  Lean snapshot: ${lean.meta?.proven ?? '?'} proven / ${lean.meta?.node_count ?? '?'} nodes (${shortSha(lean.meta?.sha)}) | Synced: ${eco.synced_at || 'unknown'}`);
 console.log('');
 

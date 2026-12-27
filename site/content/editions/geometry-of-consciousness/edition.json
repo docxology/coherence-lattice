@@ -11,7 +11,9 @@
       "file": "GEOMETRY_OF_CONSCIOUSNESS.md",
       "bytes": 129340,
       "sha256": "c1b97fdd26f48fb5b7eba068c9d63f96593759979e52201a04a1b01dba444253",
-      "path": "GEOMETRY_OF_CONSCIOUSNESS.md"
+      "path": "GEOMETRY_OF_CONSCIOUSNESS.md",
+      "derived": true,
+      "source_sha256": "d88b1bb4dfcaf2ec5a971eca2f7447bcf56c0fb41a82d383b4a0ecc1aa312205"
     },
     {
       "role": "ledger",
@@ -25,7 +27,9 @@
       "file": "nhd_rem_summary.json",
       "bytes": 54670,
       "sha256": "f6e53a584d411dcac6fe041ff94fe12c373b4634486d62b91e0f2bae723b1929",
-      "path": "experiments/2026-12-nhd-rem/results/nhd_rem_summary.json"
+      "path": "experiments/2026-12-nhd-rem/results/nhd_rem_summary.json",
+      "derived": true,
+      "source_sha256": "95d98d8e5a0fb5b12a1eee75c08cb639388f195122367f4725277bde0b151f98"
     },
     {
       "role": "calibration",

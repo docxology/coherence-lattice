@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { readEditions, editionBytes, sourceKey } from './paper_editions.mjs';
 import { TIERS, validatePaper, applyPaperMetadata, isHeld, publicSafeManifest, auditClassification,
   verdictStatus, supportsMeasuredAudit, isHumanJournalApproval, hasBlockingAudit,
-  validateDisplayableAudit } from './paper_manifest.mjs';
+  validateDisplayableAudit, publicRolesForPerson, claimsAcceptanceOrPeerReview } from './paper_manifest.mjs';
 import { archiveNote, archiveAudits, sourceNote } from '../content/research/archive.mjs';
 import { paperSource } from './paper_sources.mjs';
 
@@ -78,17 +78,19 @@ function auditPassLabelSupported(label, audits) {
   return true;
 }
 
-function normaliseStatusLabel(label, tiers, audits, auditSupported) {
+function normaliseStatusLabel(label, tiers, audits, auditSupported, humanApproved = false) {
   const base = (tiers || []).join(' · ');
   const original = typeof label === 'string' ? label : '';
   if (!original) return base;
   const claimsAudited = /\bAUDITED\b/i.test(original);
   const claimsModelPass = /\b(?:OPUS|FABLE|NEON|COLD NEON|ASTRA)\b[^·]*\bPASS\b/i.test(original);
+  const claimsAccepted = claimsAcceptanceOrPeerReview(original);
   if (auditSupported && /NO PUBLIC AUDIT RECORD/i.test(original)
-      && !claimsAudited && !claimsModelPass) return base;
-  if (!claimsAudited && !claimsModelPass) return original;
+      && !claimsAudited && !claimsModelPass && !claimsAccepted) return base;
+  if (!claimsAudited && !claimsModelPass && !claimsAccepted) return original;
   const supported = auditSupported && (!claimsAudited || audits.some(verdictCleared))
-    && (!claimsModelPass || auditPassLabelSupported(original, audits));
+    && (!claimsModelPass || auditPassLabelSupported(original, audits))
+    && (!claimsAccepted || humanApproved);
   return supported ? original : base;
 }
 
@@ -192,8 +194,8 @@ function applyEditorial(p, e) {
     p.credit = source.credit;
   }
   if (Array.isArray(source.contributors)) {
-    editorial.contributors = source.contributors;
-    p.contributors = source.contributors;
+    editorial.contributors = source.contributors.map(publicRolesForPerson);
+    p.contributors = editorial.contributors;
   }
   if (Array.isArray(source.notices)) {
     const notices = source.notices
@@ -314,6 +316,15 @@ export function collectLibrary({curated, discoveries, proven, overlay, synthesiz
           return false;
         }
       });
+    const humanApproved = auditRecordsAvailable
+      && !hasBlockingAudit(allAudits, { manuscriptSha256: currentSha })
+      && allAudits.some(a => {
+        try {
+          return isHumanJournalApproval(a, null, { manuscriptSha256: currentSha });
+        } catch {
+          return false;
+        }
+      });
     let downgradedMeasured = false;
     let evidence = p.archive.evidence.map(row => {
       if (row.tier === 'MEASURED (Audited)' && !auditSupported) {
@@ -357,7 +368,7 @@ export function collectLibrary({curated, discoveries, proven, overlay, synthesiz
       });
     }
 
-    p.status_label = normaliseStatusLabel(curatedStatusLabel, p.evidence_tiers, allAudits, auditSupported);
+    p.status_label = normaliseStatusLabel(curatedStatusLabel, p.evidence_tiers, allAudits, auditSupported, humanApproved);
     p.status_class = curatedStatusClass || TIERS.get(p.evidence_tiers[0]);
     if (p.status_class === 'measured' && !auditSupported) p.status_class = 'preliminary';
     if (!curatedStatusLabel || (downgradedMeasured && /MEASURED/i.test(curatedStatusLabel))
@@ -370,7 +381,11 @@ export function collectLibrary({curated, discoveries, proven, overlay, synthesiz
     p.audit_records_available = auditRecordsAvailable;
     p.audit_records_support_measured = auditSupported;
     applyEditorial(p, e);
-    p.status_label = normaliseStatusLabel(p.status_label, p.evidence_tiers, allAudits, auditSupported);
+    p.contributors = (p.contributors || []).map(publicRolesForPerson);
+    if (p.editorial && Array.isArray(p.editorial.contributors)) {
+      p.editorial.contributors = p.editorial.contributors.map(publicRolesForPerson);
+    }
+    p.status_label = normaliseStatusLabel(p.status_label, p.evidence_tiers, allAudits, auditSupported, humanApproved);
     if (p.status_class === 'measured' && !auditSupported) p.status_class = 'preliminary';
   }
   return {snapshots,papers:[...pages.values()]};
@@ -561,7 +576,6 @@ export function compactPaperFeed(intro, papers, outro, summarize) {
   // rendered as explicit scope text instead of being folded into tiers.
   const scopeProse = p => {
     const status = p.status_label || '';
-    if (!status) return '';
     const labels = tierLabels(p);
     const labelSet = new Set(labels.map(x => x.toUpperCase()));
     const parts = status.split(/\s*·\s*/).map(x => x.trim()).filter(Boolean);
@@ -572,7 +586,32 @@ export function compactPaperFeed(intro, papers, outro, summarize) {
       if (labels.some(label => upper === label.split('(')[0].trim().toUpperCase())) continue;
       if (!extras.includes(part)) extras.push(part);
     }
-    return extras.join(' · ');
+    const noticeText = [
+      ...(Array.isArray(p.notices) ? p.notices.map(n => `${n?.heading || ''} ${n?.body || ''}`) : []),
+      ...(Array.isArray(p.editorial?.notices) ? p.editorial.notices.map(n => `${n?.heading || ''} ${n?.body || ''}`) : []),
+    ].join(' ');
+    const combined = `${status} ${noticeText}`;
+    const joined = extras.join(' · ');
+    const audits = [...(Array.isArray(p.audits) ? p.audits : []),
+      ...(Array.isArray(p.archiveAudits) ? p.archiveAudits : [])];
+    const historicalReviewedHashes = audits.some(a => a
+      && (a.historical === true || String(a.status || '').toLowerCase() === 'superseded')
+      && (a.reviewed_manuscript_sha256 || a.reviewed_pdf_sha256 || a.reviewed_sha256));
+    for (const [pattern, caveat] of [
+      [/\bNO[- ]?GO\b/i, 'NO-GO audit open'],
+      [/\bNO\s+R3\b|\bR3\s+(?:closure|audit)\b.*\b(?:absent|missing|not recorded|no)\b|\bno\s+R3\s+closure\b/i, 'no R3 closure'],
+      [/\breviewed[- ]?(?:hash(?:es)?|sha256|bytes)\b/i, 'reviewed hashes historical (published bytes postdate audits)'],
+    ]) {
+      if (!pattern.test(joined) && pattern.test(combined)) extras.push(caveat);
+      else if (pattern.source.includes('reviewed') && pattern.test(combined)
+          && !/reviewed hashes historical/i.test(joined)) {
+        if (!extras.some(item => item === caveat)) extras.push(caveat);
+      }
+    }
+    if (historicalReviewedHashes && !extras.some(item => /reviewed hashes/i.test(item))) {
+      extras.push('reviewed hashes historical (published bytes postdate audits)');
+    }
+    return [...new Set(extras)].join(' · ');
   };
   const evidenceLabel = p => {
     const tiers = tierLabels(p).join(' · ');
@@ -586,7 +625,10 @@ export function compactPaperFeed(intro, papers, outro, summarize) {
       `- ${summarize(p.archive?.question || p.tldr)}`,
       '',
     ].join('\n'),
-    p => `- /papers/${p.slug}/ · ${p.title} · ${tierLabels(p).join(' · ')}`,
+    p => {
+      const scope = scopeProse(p);
+      return `- /papers/${p.slug}/ · ${p.title} · ${tierLabels(p).join(' · ')}${scope ? ` · scope: ${scope}` : ''}`;
+    },
     p => `- /papers/${p.slug}/ · ${evidenceLabel(p)}${availability(p) ? ' · ' + availability(p) : ''}`,
   ];
   for (const format of formats) {

@@ -4,7 +4,7 @@
   "slug": "platonic-rotation",
   "repo": "project-89/platonic-manifolds",
   "subpath": "papers/00_platonic_rotation",
-  "revision": "3b47d7660ab53ae518f5d77b8ca8f07566ec881c",
+  "revision": "f9992cb00b1ab94b81915a81be7fa46c788b536b",
   "files": [
     {
       "role": "document",
@@ -100,7 +100,7 @@
       },
       {
       "heading": "Reproducibility correction",
-      "body": "The archived paper.tex describes a self-contained publication bundle and references scripts/crt.py, scripts/plot_all.py, scripts/reproduce_all.py, embeddings/, and data/headline_2x2.json. Those claims are not backed by the pinned source revision 3b47d7660ab53ae518f5d77b8ca8f07566ec881c of project-89/platonic-manifolds at papers/00_platonic_rotation, which contains only paper.tex, figures/, references.bib, NOTICE, INDEX.md, and README.md. The missing scripts, data, and embeddings are not available in this edition either. All source bytes in this archive are preserved verbatim; this notice records the discrepancy without altering the archived manuscript."
+      "body": "The archived paper.tex describes a self-contained publication bundle and references scripts/crt.py, scripts/plot_all.py, scripts/reproduce_all.py, embeddings/, and data/headline_2x2.json. Those claims are not backed by the pinned source revision f9992cb00b1ab94b81915a81be7fa46c788b536b of project-89/platonic-manifolds at papers/00_platonic_rotation, which contains only paper.tex, figures/, references.bib, NOTICE, INDEX.md, and README.md. The missing scripts, data, and embeddings are not available in this edition either. All source bytes in this archive are preserved verbatim; this notice records the discrepancy without altering the archived manuscript."
     },
       {
         "heading": "Encoder-zoo in-sample versus held-out labels are unresolved (two separate tables)",

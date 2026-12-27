@@ -8,7 +8,7 @@
   "repo": "project-89/platonic-manifolds",
   "repo_path": "platonic-manifolds/papers/03_living_platonic_dynamics/",
   "status_class": "proven",
-  "status_label": "PROVEN (Lean 4) · AI-AUDITED EMPIRICAL BENCHMARKS (NOT HUMAN PEER REVIEW)",
+  "status_label": "PROVEN (Lean 4) · AI-ASSISTED MODEL AUDITS (NOT HUMAN PEER REVIEW; REVIEWED HASH NOT RECORDED) · PRELIMINARY / EXPLORATORY",
   "title": "Dynamics on the Platonic Sphere",
   "subtitle": "Real-time dK/dt ≠ 0 frozen-bath updating, causal Sherman–Morrison precision geometry, and D-optimal active anchor selection",
   "plain_hook": "Bringing a frozen geometric map to life so new observations expand knowledge in real time without distorting a single existing landmark.",

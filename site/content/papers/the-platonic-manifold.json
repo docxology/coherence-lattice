@@ -8,7 +8,7 @@
   "repo": "project-89/platonic-manifolds",
   "repo_path": "platonic-manifolds/papers/the_platonic_manifold/",
   "status_class": "preliminary",
-  "status_label": "Scaling and name-only steering · PRELIMINARY / EXPLORATORY · AI-ASSISTED MODEL AUDITS (NOT HUMAN PEER REVIEW; REVIEWED HASH NOT RECORDED) · Insertion",
+  "status_label": "Scaling, insertion and name-only steering · PRELIMINARY / EXPLORATORY · AI-ASSISTED MODEL AUDITS (NOT HUMAN PEER REVIEW; REVIEWED HASH NOT RECORDED)",
   "title": "The Platonic Manifold",
   "subtitle": "What does Plato’s Key open?",
   "plain_hook": "Do language models invent their shared geometry or discover it in language? We built a map from English with coupled oscillators on a CPU. After fitting an alignment, it matched 1,791 of 2,000 test tokens to their counterparts in GPT-2 on the first try.",

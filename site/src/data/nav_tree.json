@@ -438,8 +438,6 @@
     "papers/index.html",
     "research/platonic-manifold/index.html",
     "lean/explorer.html",
-    "lean/02-explorer.html",
-    "lean/sections/02-registry-explorer.html",
     "404.html"
   ],
   "chains": {
@@ -570,20 +568,6 @@
         "physics/alpha/sections/15-lce.html",
         "physics/alpha/sections/16-g-factor.html",
         "physics/alpha/sections/17-coda.html"
-      ]
-    },
-    "lean_legacy_root": {
-      "label": "Legacy Lean 4 Alias Chain",
-      "routes": [
-        "lean/01-formal-spine.html",
-        "lean/02-explorer.html"
-      ]
-    },
-    "lean_legacy_sections": {
-      "label": "Legacy Lean 4 Sections Alias Chain",
-      "routes": [
-        "lean/sections/01-lean-primer.html",
-        "lean/sections/02-registry-explorer.html"
       ]
     }
   },

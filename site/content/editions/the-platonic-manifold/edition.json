@@ -4,7 +4,7 @@
   "slug": "the-platonic-manifold",
   "repo": "project-89/platonic-manifolds",
   "subpath": "papers/the_platonic_manifold",
-  "revision": "3b47d7660ab53ae518f5d77b8ca8f07566ec881c",
+  "revision": "f9992cb00b1ab94b81915a81be7fa46c788b536b",
   "files": [
     {
       "role": "document",
@@ -17,6 +17,10 @@
   ],
   "editorial": {
     "notices": [
+      {
+        "heading": "Source PR #2 PDF rebuild pending parent pin bump (#31)",
+        "body": "This edition stays bound to the pinned source revision (f9992cb) and its archived main.pdf (5,368,459 bytes; sha256 6e306f35b9f62ad2c516ac19df0435d14bd80e62bbfd087297ab61607a83acf9). A rebuilt source-branch PDF (5,528,393 bytes; sha256 ddb219582713408668e45f9881c00bcf55f3ea2618a02c226554063ecdb07d42) is pending source PR #2; the parent portal sync will update edition bytes after the submodule pin bump (#31)."
+      },
       {
         "heading": "Receipt claim corrected: 48-bit prefixes, 16 receipts, 59 assertions",
         "body": "The flagship README states '43 direct headline manuscript table & ledger numeric assertions across all 15 bundled frozen JSON receipts' and describes SHA-256 checksums. The bundled reproduce.py actually checks 16 receipts and 59 numeric assertions, and pins only 12-hex (48-bit) SHA-256 prefixes via sha256_prefix(..., 12), not full 64-hex SHA-256 digests. Prefix checks are not full-digest authentication; verify full SHA-256 values separately before relying on them."

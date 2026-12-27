@@ -42,6 +42,10 @@
       {
         "heading": "Offline PDF and reading copy preserve embedded audit labels",
         "body": "This edition's preserved offline PDF (main.pdf) and reading copy (MANUSCRIPT.md) keep their original archived bytes, including embedded 'Astra R1 PASS', 'Astra R2 PASS', 'Astra R2 GO', and 'independently verified' wording. They are not peer-reviewed versions, and no R3 closure audit, raw H2/H3 rows, or validation corpus is retained. Readers encountering those embedded labels in the PDF or offline reading copy should apply the NO-GO/open-audit, byte-postdating, and reproducer-scope qualifications in these portal notices."
+      },
+      {
+        "heading": "Source PR #2 rebuilds main.pdf and updates source audit metadata — parent remains pinned to f9992cb",
+        "body": "The platonic-manifolds source branch PR #2 rebuilds Paper 11 main.pdf and adds structured kind/reviewed_hashes metadata to source paper.json. This portal edition, its reading-copy hashes and the NO-GO/open-audit notices above remain pinned to source revision f9992cb until that source PR merges and the parent submodule pin is bumped (#31); source-branch-only bytes are not substituted into this edition."
       }
     ]
   },
